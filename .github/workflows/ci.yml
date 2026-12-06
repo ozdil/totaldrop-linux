@@ -229,7 +229,7 @@ jobs:
 
   gate:
     name: CI
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [rust-and-packaging, qt6-wayland-desktop, riscv64-check, deny, reuse, secrets]
     runs-on: ubuntu-latest
     steps:

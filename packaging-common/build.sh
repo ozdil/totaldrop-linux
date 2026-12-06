@@ -55,9 +55,10 @@ rpm)
 arch)
   cp "$root/packaging-common/arch/PKGBUILD" "$work/"
   mv "$work/$src.tar.gz" "$work/totaldrop-$ver.tar.gz"
-  docker run --rm -e SOURCE_DATE_EPOCH -v "$work:/w" "$image" sh -ec "
+  src_sha=$(sha256sum "$work/totaldrop-$ver.tar.gz" | awk '{print $1}')
+  docker run --rm -e SOURCE_DATE_EPOCH -e "TOTALDROP_SOURCE_SHA256=$src_sha" -v "$work:/w" "$image" sh -ec "
     chown -R builder /w && cd /w
-    sudo -u builder env TOTALDROP_RUST=1.99.1 RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo \
+    sudo -u builder env TOTALDROP_RUST=1.99.1 TOTALDROP_SOURCE_SHA256=\"\$TOTALDROP_SOURCE_SHA256\" RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo \
       PATH=/opt/cargo/bin:\$PATH SOURCE_DATE_EPOCH=\$SOURCE_DATE_EPOCH \
       makepkg -sf --noconfirm
     chown -R $(id -u):$(id -g) /w"

@@ -17,13 +17,26 @@ depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-svg'
 makedepends=('cargo' 'lld')
 options=('!lto' '!debug')
 source=("$pkgname-$_ver.tar.gz::https://github.com/totaldrop-app/totaldrop-linux/archive/refs/tags/linux-arch-riscv64-v$_ver.tar.gz")
-sha256sums=('SKIP')
+# Fail closed unless a verified 64-hex SHA-256 digest is pinned by release tooling
+# (e.g. `updpkgsums` on the release tag) or supplied via TOTALDROP_SOURCE_SHA256.
+if [[ "${TOTALDROP_SOURCE_SHA256:-}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  sha256sums=("$TOTALDROP_SOURCE_SHA256")
+else
+  sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+fi
 
 _triple=riscv64gc-unknown-linux-gnu
+
+prepare() {
+  cd "$srcdir/totaldrop-linux-linux-arch-riscv64-v$_ver"
+  export RUSTUP_TOOLCHAIN=${TOTALDROP_RUST:-${RUSTUP_TOOLCHAIN:-1.99.1}}
+  cargo --config target-riscv64/cargo-config.toml fetch --locked --target "$_triple"
+}
 
 build() {
   cd "$srcdir/totaldrop-linux-linux-arch-riscv64-v$_ver"
   export RUSTUP_TOOLCHAIN=${TOTALDROP_RUST:-${RUSTUP_TOOLCHAIN:-1.99.1}}
+  export CARGO_TARGET_DIR=target
   export CXX_QT_AUTORCC_OPTIONS=--format-version:1:--no-zstd
   cargo --config target-riscv64/cargo-config.toml build --frozen --release \
     --target "$_triple" -p totaldrop-linux -p totaldrop-cli

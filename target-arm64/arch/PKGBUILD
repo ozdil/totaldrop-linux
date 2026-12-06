@@ -24,10 +24,22 @@ optdepends=('qqc2-desktop-style: Breeze controls under KDE Plasma (Asahi Linux)'
             'noto-fonts-cjk: Chinese, Japanese and Korean'
             'python-nautilus: "Send with TotalDrop" in the Nautilus menu')
 options=('!lto' '!debug')
-source=("$pkgname-$_ver.tar.gz::https://github.com/totaldrop-app/totaldrop/archive/refs/tags/linux-v$_ver.tar.gz")
-sha256sums=('SKIP')
+source=("$pkgname-$_ver.tar.gz::https://github.com/totaldrop-app/totaldrop-linux/archive/refs/tags/linux-v$_ver.tar.gz")
+# Fail closed unless a verified 64-hex SHA-256 digest is pinned by release tooling
+# (e.g. `updpkgsums` on the release tag) or supplied via TOTALDROP_SOURCE_SHA256.
+if [[ "${TOTALDROP_SOURCE_SHA256:-}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  sha256sums=("$TOTALDROP_SOURCE_SHA256")
+else
+  sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+fi
 
-_srcdir() { echo "$srcdir/totaldrop-linux-v$_ver"; }
+_srcdir() {
+  if [ -d "$srcdir/totaldrop-linux-linux-v$_ver" ]; then
+    echo "$srcdir/totaldrop-linux-linux-v$_ver"
+  else
+    echo "$srcdir/totaldrop-linux-v$_ver"
+  fi
+}
 _triple=aarch64-unknown-linux-gnu
 
 prepare() {

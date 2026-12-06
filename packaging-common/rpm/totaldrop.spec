@@ -13,7 +13,7 @@ Release:        1%{?dist}
 Summary:        Send files straight to another device, end-to-end encrypted
 License:        GPL-3.0-or-later AND (MIT OR Apache-2.0)
 URL:            https://totaldrop.app
-Source0:        https://github.com/totaldrop-app/totaldrop/archive/refs/tags/linux-v%{upstream_version}.tar.gz#/%{srcname}.tar.gz
+Source0:        https://github.com/totaldrop-app/totaldrop-linux/archive/refs/tags/linux-v%{upstream_version}.tar.gz#/%{srcname}.tar.gz
 
 BuildRequires:  gcc-c++
 BuildRequires:  lld
