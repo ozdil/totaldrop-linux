@@ -25,8 +25,9 @@ EXPECTED_UNITS = 16
 def verify_security_hardening() -> None:
     """Regression checks for workflow permissions, PKGBUILDs, RPM spec, and CI gate."""
     ci_text = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "if: ${{ !cancelled() }}" in ci_text, "ci.yml gate must use !cancelled()"
-    assert "if: always()" not in ci_text, "ci.yml gate must not use if: always()"
+    assert "  gate:\n    name: CI\n    if: always()\n" in ci_text, (
+        "ci.yml gate must use if: always() so cancelled runs cannot skip the required check"
+    )
 
     pkg_workflows = sorted((REPO_ROOT / ".github/workflows").glob("pkg-*.yml"))
     assert len(pkg_workflows) == EXPECTED_UNITS, f"expected {EXPECTED_UNITS} pkg workflows"
