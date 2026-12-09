@@ -128,6 +128,8 @@ case $out_dir in -*) out_dir="./$out_dir" ;; esac
 if [ "$no_createrepo" -eq 0 ]; then
   command -v createrepo_c >/dev/null 2>&1 || \
     die "createrepo_c is required (install createrepo-c or pass --no-createrepo for staging-only mode)"
+  command -v rpm >/dev/null 2>&1 || \
+    die "rpm is required when createrepo_c is enabled to verify RPM header architectures"
 fi
 if [ -n "$gpg_key" ]; then
   command -v gpg >/dev/null 2>&1 || die "gpg is required when --gpg-key is set"
@@ -135,22 +137,23 @@ if [ -n "$gpg_key" ]; then
     die "rpmsign is required when --gpg-key is set so .rpm payloads satisfy gpgcheck=1"
 fi
 
+LC_ALL=C
+export LC_ALL
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-find "$rpms_dir" -maxdepth 1 -type f -name '*.rpm' | LC_ALL=C sort > "$tmp/rpm-list"
-[ -s "$tmp/rpm-list" ] || die "no .rpm files found in $rpms_dir"
-
-# Clear previous distro outputs so stale RPMs never leak into repodata.
-rm -rf -- "$out_dir/$distro"
-mkdir -p -- "$out_dir/$distro"
-
-arches=
-while IFS= read -r rpm_path; do
-  base=$(basename -- "$rpm_path")
+found=0
+for rpm_path in "$rpms_dir"/*.rpm "$rpms_dir"/.*.rpm; do
+  [ -e "$rpm_path" ] || [ -L "$rpm_path" ] || continue
+  found=1
+  base=${rpm_path##*/}
   case $base in
   ""|.*|-*|*[!A-Za-z0-9._+~-]*) die "unsafe .rpm filename: $base" ;;
   esac
+  if [ -L "$rpm_path" ] || [ ! -f "$rpm_path" ]; then
+    die "refusing symlinked or non-regular .rpm file: $base"
+  fi
   # Require <name>.<arch>.rpm (at least one dot before .<arch>.rpm).
   case $base in
   ?*.*.rpm) ;;
@@ -162,31 +165,49 @@ while IFS= read -r rpm_path; do
   x86_64|aarch64|armv7hl|ppc64le|riscv64|s390x|noarch) ;;
   *) die "unsupported RPM architecture '$arch' in $base" ;;
   esac
-  if [ "$no_createrepo" -eq 0 ] && command -v rpm >/dev/null 2>&1; then
+  if [ "$no_createrepo" -eq 0 ]; then
     hdr_arch=$(rpm -qp --qf '%{ARCH}' -- "$rpm_path" 2>/dev/null || true)
     [ "$hdr_arch" = "$arch" ] || \
       die "RPM header architecture '$hdr_arch' does not match filename architecture '$arch' for $base"
   fi
+done
+[ "$found" -eq 1 ] || die "no .rpm files found in $rpms_dir"
+
+# Clear previous distro outputs so stale RPMs never leak into repodata.
+rm -rf -- "$out_dir/$distro"
+mkdir -p -- "$out_dir/$distro"
+
+arches=
+for rpm_path in "$rpms_dir"/*.rpm; do
+  [ -f "$rpm_path" ] || continue
+  base=${rpm_path##*/}
+  stem=${base%.rpm}
+  arch=${stem##*.}
   mkdir -p -- "$out_dir/$distro/$arch"
-  cp -- "$rpm_path" "$out_dir/$distro/$arch/$base"
+  cp -P -- "$rpm_path" "$out_dir/$distro/$arch/$base"
   touch -d "@$SOURCE_DATE_EPOCH" -- "$out_dir/$distro/$arch/$base"
   case " $arches " in
   *" $arch "*) ;;
   *) arches="${arches:+$arches }$arch" ;;
   esac
-done < "$tmp/rpm-list"
+done
 
-arches=$(printf '%s\n' $arches | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
+arches=$(printf '%s\n' $arches | sort | tr '\n' ' ' | sed 's/ $//')
 
 for arch in $arches; do
   arch_dir="$out_dir/$distro/$arch"
   if [ -n "$gpg_key" ]; then
-    # Sign every staged .rpm payload BEFORE createrepo_c computes repodata checksums.
-    find "$arch_dir" -maxdepth 1 -type f -name '*.rpm' | LC_ALL=C sort > "$tmp/sign-list"
-    while IFS= read -r pkg; do
-      rpmsign --define "_gpg_name $gpg_key" --addsign -- "$pkg" >/dev/null
+    # Sign every staged .rpm payload non-interactively with SHA-256 BEFORE
+    # createrepo_c computes repodata checksums.
+    for pkg in "$arch_dir"/*.rpm; do
+      [ -f "$pkg" ] || continue
+      rpmsign \
+        --define "_gpg_name $gpg_key" \
+        --define "_gpg_digest_algo sha256" \
+        --define "__gpg_sign_cmd %{__gpg} gpg --batch --no-verbose --no-armor --no-secmem-warning -u %{_gpg_name} -sbo %{__signature_filename} --digest-algo %{_gpg_digest_algo} %{__plaintext_filename}" \
+        --addsign -- "$pkg" >/dev/null
       touch -d "@$SOURCE_DATE_EPOCH" -- "$pkg"
-    done < "$tmp/sign-list"
+    done
   fi
   if [ "$no_createrepo" -eq 0 ]; then
     createrepo_c --general-compress-type=gz --no-database \
@@ -201,8 +222,10 @@ done
 
 if [ -n "$gpg_key" ]; then
   gpg --batch --yes --export-options export-minimal --armor --export -- "$gpg_key" \
-    > "$out_dir/RPM-GPG-KEY-totaldrop"
-  [ -s "$out_dir/RPM-GPG-KEY-totaldrop" ] || die "exported empty RPM GPG key for $gpg_key"
+    > "$tmp/RPM-GPG-KEY-totaldrop"
+  [ -s "$tmp/RPM-GPG-KEY-totaldrop" ] || die "exported empty RPM GPG key for $gpg_key"
+  rm -f -- "$out_dir/RPM-GPG-KEY-totaldrop"
+  mv -- "$tmp/RPM-GPG-KEY-totaldrop" "$out_dir/RPM-GPG-KEY-totaldrop"
   repo_notice=""
 else
   rm -f -- "$out_dir/RPM-GPG-KEY-totaldrop"
@@ -212,8 +235,8 @@ fi
 
 case $distro in
 fedora)
-  printf '%s' "$repo_notice" > "$out_dir/totaldrop-fedora.repo"
-  cat >> "$out_dir/totaldrop-fedora.repo" <<EOF
+  printf '%s' "$repo_notice" > "$tmp/totaldrop-fedora.repo"
+  cat >> "$tmp/totaldrop-fedora.repo" <<EOF
 [totaldrop]
 name=TotalDrop for Fedora
 baseurl=$base_url/fedora/\$basearch/
@@ -222,10 +245,12 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=$base_url/RPM-GPG-KEY-totaldrop
 EOF
+  rm -f -- "$out_dir/totaldrop-fedora.repo"
+  mv -- "$tmp/totaldrop-fedora.repo" "$out_dir/totaldrop-fedora.repo"
   ;;
 opensuse)
-  printf '%s' "$repo_notice" > "$out_dir/totaldrop-opensuse.repo"
-  cat >> "$out_dir/totaldrop-opensuse.repo" <<EOF
+  printf '%s' "$repo_notice" > "$tmp/totaldrop-opensuse.repo"
+  cat >> "$tmp/totaldrop-opensuse.repo" <<EOF
 [totaldrop]
 name=TotalDrop for openSUSE
 baseurl=$base_url/opensuse/\$basearch/
@@ -235,6 +260,8 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=$base_url/RPM-GPG-KEY-totaldrop
 EOF
+  rm -f -- "$out_dir/totaldrop-opensuse.repo"
+  mv -- "$tmp/totaldrop-opensuse.repo" "$out_dir/totaldrop-opensuse.repo"
   ;;
 esac
 

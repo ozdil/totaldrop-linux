@@ -150,6 +150,9 @@ fi
 if grep -qE '^[[:space:]]*(skip:|- \.git)([[:space:]]|$)' "$out_manifest"; then
   die "generated manifest still contains leftover dir-source skip entries"
 fi
+if grep -qE '^[[:space:]]*-[[:space:]]*--filesystem=xdg-run/hypr([[:space:]:]|$)' "$out_manifest"; then
+  die "generated manifest contains forbidden Hyprland runtime socket mount (--filesystem=xdg-run/hypr)"
+fi
 grep -qF "url: https://github.com/totaldrop-app/totaldrop-linux/archive/refs/tags/$tag.tar.gz" "$out_manifest" || \
   die "generated manifest missing release archive URL"
 grep -qF "sha256: $source_sha256" "$out_manifest" || \

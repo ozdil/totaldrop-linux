@@ -142,9 +142,24 @@ esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Collect and validate .deb files deterministically.
-find "$debs_dir" -maxdepth 1 -type f -name '*.deb' | LC_ALL=C sort > "$tmp/deb-list"
-[ -s "$tmp/deb-list" ] || die "no .deb files found in $debs_dir"
+# Collect and validate .deb files deterministically using C-locale globbing
+# (never newline-delimited find/read, which embedded newlines could split).
+LC_ALL=C
+export LC_ALL
+
+found=0
+for deb in "$debs_dir"/*.deb "$debs_dir"/.*.deb; do
+  [ -e "$deb" ] || [ -L "$deb" ] || continue
+  found=1
+  base=${deb##*/}
+  case $base in
+  ""|.*|-*|*[!A-Za-z0-9._+~-]*) die "unsafe .deb filename: $base" ;;
+  esac
+  if [ -L "$deb" ] || [ ! -f "$deb" ]; then
+    die "refusing symlinked or non-regular .deb file: $base"
+  fi
+done
+[ "$found" -eq 1 ] || die "no .deb files found in $debs_dir"
 
 pool_rel="pool/$component/t/totaldrop"
 # Clear previous suite/pool outputs so stale packages never leak into Packages/Release.
@@ -152,39 +167,37 @@ rm -rf -- "$out_dir/$pool_rel" "$out_dir/dists/$suite"
 mkdir -p -- "$out_dir/$pool_rel"
 
 arches=
-while IFS= read -r deb; do
-  base=$(basename -- "$deb")
-  case $base in
-  ""|.*|-*|*[!A-Za-z0-9._+~-]*) die "unsafe .deb filename: $base" ;;
-  esac
+for deb in "$debs_dir"/*.deb; do
+  [ -f "$deb" ] || continue
+  base=${deb##*/}
   arch=$(dpkg-deb -f -- "$deb" Architecture)
   case $arch in
   amd64|arm64|armhf|ppc64el|riscv64|s390x|i386|all) ;;
   *) die "unsupported Debian architecture '$arch' in $base" ;;
   esac
-  cp -- "$deb" "$out_dir/$pool_rel/$base"
+  cp -P -- "$deb" "$out_dir/$pool_rel/$base"
   case " $arches " in
   *" $arch "*) ;;
   *) arches="${arches:+$arches }$arch" ;;
   esac
-done < "$tmp/deb-list"
+done
 
 # Sort architectures canonically.
-arches=$(printf '%s\n' $arches | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
+arches=$(printf '%s\n' $arches | sort | tr '\n' ' ' | sed 's/ $//')
 
 # Generate per-architecture Packages and deterministic Packages.gz.
-find "$out_dir/$pool_rel" -maxdepth 1 -type f -name '*.deb' | LC_ALL=C sort > "$tmp/pool-list"
 for arch in $arches; do
   bdir="$out_dir/dists/$suite/$component/binary-$arch"
   mkdir -p -- "$bdir"
   pkg_file="$bdir/Packages"
   : > "$pkg_file"
-  while IFS= read -r deb; do
+  for deb in "$out_dir/$pool_rel"/*.deb; do
+    [ -f "$deb" ] || continue
     d_arch=$(dpkg-deb -f -- "$deb" Architecture)
     if [ "$d_arch" != "$arch" ] && [ "$d_arch" != "all" ]; then
       continue
     fi
-    base=$(basename -- "$deb")
+    base=${deb##*/}
     size=$(wc -c < "$deb" | tr -d ' ')
     md5=$(md5sum -- "$deb" | awk '{print $1}')
     sha256=$(sha256sum -- "$deb" | awk '{print $1}')
@@ -200,12 +213,12 @@ for arch in $arches; do
     ' >> "$pkg_file"
     printf 'Filename: %s/%s\nSize: %s\nMD5sum: %s\nSHA256: %s\nSHA512: %s\n\n' \
       "$pool_rel" "$base" "$size" "$md5" "$sha256" "$sha512" >> "$pkg_file"
-  done < "$tmp/pool-list"
+  done
   gzip -9 -n -c -- "$pkg_file" > "$bdir/Packages.gz"
 done
 
 # Generate Release file with RFC 2822 UTC date derived from SOURCE_DATE_EPOCH.
-rel_date=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" '+%a, %d %b %Y %H:%M:%S UTC')
+rel_date=$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a, %d %b %Y %H:%M:%S UTC')
 rel_file="$out_dir/dists/$suite/Release"
 
 {
@@ -220,7 +233,7 @@ rel_file="$out_dir/dists/$suite/Release"
 
   (
     cd -- "$out_dir/dists/$suite"
-    files=$(find "./$component" -type f \( -name 'Packages' -o -name 'Packages.gz' \) | sed 's|^\./||' | LC_ALL=C sort)
+    files=$(find "./$component" -type f \( -name 'Packages' -o -name 'Packages.gz' \) | sed 's|^\./||' | sort)
     printf 'MD5Sum:\n'
     for f in $files; do
       sz=$(wc -c < "$f" | tr -d ' ')
@@ -249,19 +262,23 @@ if [ -n "$gpg_key" ]; then
   gpg --batch --yes --digest-algo SHA256 --local-user "$gpg_key" \
     --clearsign --output "$out_dir/dists/$suite/InRelease" -- "$rel_file"
   gpg --batch --yes --export-options export-minimal --export -- "$gpg_key" \
-    > "$out_dir/totaldrop-archive-keyring.gpg"
-  [ -s "$out_dir/totaldrop-archive-keyring.gpg" ] || die "exported empty keyring for $gpg_key"
+    > "$tmp/totaldrop-archive-keyring.gpg"
+  [ -s "$tmp/totaldrop-archive-keyring.gpg" ] || die "exported empty keyring for $gpg_key"
+  rm -f -- "$out_dir/totaldrop-archive-keyring.gpg"
+  mv -- "$tmp/totaldrop-archive-keyring.gpg" "$out_dir/totaldrop-archive-keyring.gpg"
 else
   rm -f -- "$out_dir/totaldrop-archive-keyring.gpg"
 fi
 
-# Emit modern DEB822 .sources snippet (never deprecated apt-key).
-cat > "$out_dir/totaldrop.sources" <<EOF
+# Emit modern DEB822 .sources snippet atomically (never follow output symlinks).
+cat > "$tmp/totaldrop.sources" <<EOF
 Types: deb
 URIs: $base_url
 Suites: $suite
 Components: $component
 Signed-By: /usr/share/keyrings/totaldrop-archive-keyring.gpg
 EOF
+rm -f -- "$out_dir/totaldrop.sources"
+mv -- "$tmp/totaldrop.sources" "$out_dir/totaldrop.sources"
 
 echo "built APT repository in $out_dir (suite=$suite, arches=$arches)"
