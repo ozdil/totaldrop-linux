@@ -57,7 +57,11 @@ export function sources(pkgs) {
   const seen = new Set();
   const remote = pkgs
     .filter((p) => p.source !== undefined)
-    .sort((a, b) => (a.name + " " + a.version < b.name + " " + b.version ? -1 : 1));
+    .sort((a, b) => {
+      const ka = a.name + " " + a.version;
+      const kb = b.name + " " + b.version;
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
   for (const p of remote) {
     if (p.source !== crates) {
       throw new Error(`${p.name} ${p.version}: only crates.io sources are supported, not ${p.source}`);

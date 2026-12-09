@@ -265,12 +265,14 @@ prepare() {
 
 build() {
 	export CXX_QT_AUTORCC_OPTIONS=--format-version:1:--no-zstd
+	export CARGO_PROFILE_RELEASE_LTO=false
 	cargo auditable build --release --frozen -p totaldrop-linux -p totaldrop-cli
 }
 
 check() {
 	export CXX_QT_AUTORCC_OPTIONS=--format-version:1:--no-zstd
-	cargo test --release --frozen -p totaldrop-linux -p totaldrop-proto
+	export CARGO_PROFILE_RELEASE_LTO=false
+	cargo test --release --frozen -p totaldrop-proto
 }
 
 package() {
@@ -289,10 +291,10 @@ EOF
 # 3. AppImageHub (AppImage/appimage.github.io -> data/TotalDrop) & AM/AppMan
 # AppImageHub indexes prebuilt GitHub Release AppImages via a single-line URL
 # entry under data/<AppName> pointing to the release's direct .AppImage asset
-# (once .AppImage release assets from totaldrop-app/totaldrop#761 are published).
+# (matching subplatforms/appimage/*/RECIPE.toml artifact names).
 mkdir -p "$out_dir/appimagehub/data" "$out_dir/am-appman"
 cat > "$out_dir/appimagehub/data/TotalDrop" <<EOF
-https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/totaldrop-$ver-x86_64.AppImage
+https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/TotalDrop-$ver-x86_64.AppImage
 EOF
 
 cat > "$out_dir/am-appman/totaldrop.json" <<EOF
@@ -304,9 +306,8 @@ cat > "$out_dir/am-appman/totaldrop.json" <<EOF
   "release_tag": "$tag",
   "assets_note": "Published once .AppImage release artifacts land in a linux-v* release (totaldrop-app/totaldrop#761).",
   "assets": {
-    "x86_64": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/totaldrop-$ver-x86_64.AppImage",
-    "aarch64": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/totaldrop-$ver-aarch64.AppImage",
-    "armhf": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/totaldrop-$ver-armhf.AppImage"
+    "x86_64": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/TotalDrop-$ver-x86_64.AppImage",
+    "arm64": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/TotalDrop-$ver-arm64.AppImage"
   },
   "checksums_url": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/SHA256SUMS",
   "provenance_url": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/totaldrop-linux-$ver.sigstore.json"

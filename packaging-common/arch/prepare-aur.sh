@@ -479,6 +479,7 @@ if [ -n "$verify_bin_pkg" ]; then
     cp "$abs_pkg" "$tmp_verify/$expected_name"
     (cd "$tmp_verify" && makepkg -df --noconfirm >/dev/null)
     "$check_namcap" --local "$tmp_verify"/totaldrop-bin-*.pkg.tar.zst
+    "$here/../check-package-contents.sh" "$tmp_verify"/totaldrop-bin-*.pkg.tar.zst
   else
     # Build totaldrop-bin in a temporary container directory and copy the
     # resulting package back out to lint with check-namcap.sh.

@@ -11,7 +11,9 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+gnupg_tmp=$(mktemp -d /tmp/td-gpg-XXXXXX)
+chmod 700 "$gnupg_tmp"
+trap 'rm -rf "$tmp" "$gnupg_tmp"' EXIT
 failed=0
 
 ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/ui-qt6-wayland/Cargo.toml" | head -n 1)
@@ -143,25 +145,37 @@ EOF
   fi
 
   # Real GPG signing + signature verification with an isolated ephemeral keyring.
+  # Use a short directory under /tmp so long $TMPDIR values never hit Linux's
+  # 108-byte AF_UNIX sun_path limit for gpg-agent's S.gpg-agent socket.
   if command -v gpg >/dev/null 2>&1; then
-    gnupg_home="$tmp/gnupg"
+    gnupg_home="$gnupg_tmp/apt"
     mkdir -p "$gnupg_home"
     chmod 700 "$gnupg_home"
-    GNUPGHOME="$gnupg_home" gpg --batch --passphrase '' --quick-generate-key \
-      "TotalDrop Test <test@totaldrop.app>" ed25519 sign 1d >/dev/null 2>&1
-    fpr=$(GNUPGHOME="$gnupg_home" gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10; exit}')
-    apt_signed="$tmp/apt-signed"
-    if GNUPGHOME="$gnupg_home" SOURCE_DATE_EPOCH=1700000000 sh "$here/build-apt-repo.sh" \
-      --debs "$tmp/debs" --out "$apt_signed" --gpg-key "$fpr" > "$tmp/out" 2>&1 &&
-      GNUPGHOME="$gnupg_home" gpg --batch --verify "$apt_signed/dists/stable/Release.gpg" "$apt_signed/dists/stable/Release" >/dev/null 2>&1 &&
-      GNUPGHOME="$gnupg_home" gpg --batch --verify "$apt_signed/dists/stable/InRelease" >/dev/null 2>&1 &&
-      [ -s "$apt_signed/totaldrop-archive-keyring.gpg" ]; then
-      pass_msg "build-apt-repo.sh signs Release.gpg, InRelease, and exports minimal keyring"
+    if ! GNUPGHOME="$gnupg_home" gpg --batch --passphrase '' --quick-generate-key \
+      "TotalDrop Test <test@totaldrop.app>" ed25519 sign 1d > "$tmp/gpg-out" 2>&1; then
+      fail_msg "gpg ephemeral key generation" "gpg --quick-generate-key failed"
+      sed 's/^/     /' "$tmp/gpg-out"
     else
-      fail_msg "build-apt-repo.sh (signed)" "GPG signing or verification failed"
-      sed 's/^/     /' "$tmp/out"
+      fpr=$(GNUPGHOME="$gnupg_home" gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10; exit}')
+      apt_signed="$tmp/apt-signed"
+      if GNUPGHOME="$gnupg_home" SOURCE_DATE_EPOCH=1700000000 sh "$here/build-apt-repo.sh" \
+        --debs "$tmp/debs" --out "$apt_signed" --gpg-key "$fpr" > "$tmp/out" 2>&1 &&
+        GNUPGHOME="$gnupg_home" gpg --batch --verify "$apt_signed/dists/stable/Release.gpg" "$apt_signed/dists/stable/Release" >/dev/null 2>&1 &&
+        GNUPGHOME="$gnupg_home" gpg --batch --verify "$apt_signed/dists/stable/InRelease" >/dev/null 2>&1 &&
+        [ -s "$apt_signed/totaldrop-archive-keyring.gpg" ]; then
+        pass_msg "build-apt-repo.sh signs Release.gpg, InRelease, and exports minimal keyring"
+      else
+        fail_msg "build-apt-repo.sh (signed)" "GPG signing or verification failed"
+        sed 's/^/     /' "$tmp/out"
+      fi
     fi
   fi
+
+  # Symlinked .deb input must be rejected fail-closed.
+  mkdir -p "$tmp/debs-sym"
+  ln -s "$tmp/debs/totaldrop_${ver}-1_amd64.deb" "$tmp/debs-sym/totaldrop_${ver}-1_amd64.deb"
+  expect_fail "build-apt-repo rejects symlinked .deb input" "$here/build-apt-repo.sh" "symlinked or non-regular" \
+    --debs "$tmp/debs-sym" --out "$tmp/apt-bad-sym" --unsigned
 
   # Security regression tests (P0-3, P1-2): multiline header injection, .. traversal, bad --gpg-key, CR in URL.
   expect_fail "build-apt-repo rejects .. path traversal in --suite" "$here/build-apt-repo.sh" "invalid --suite" \
@@ -327,8 +341,8 @@ fi
 EOF
   chmod +x "$arch_stub/bsdtar" "$arch_stub/repo-add"
 
-  arch_gnupg="$tmp/arch-gnupg"
-  arch_verify="$tmp/arch-verify"
+  arch_gnupg="$gnupg_tmp/arch"
+  arch_verify="$gnupg_tmp/v"
   mkdir -p "$arch_gnupg" "$arch_verify"
   chmod 700 "$arch_gnupg" "$arch_verify"
   printf 'batch\npinentry-mode loopback\narmor\n' > "$arch_gnupg/gpg.conf"
@@ -508,7 +522,8 @@ if sh "$here/prepare-community-stores.sh" --tag "linux-v$ver" \
      grep -qF "tag = \"linux-v$ver\";" "$cs_out/nixpkgs/pkgs/by-name/to/totaldrop/package.nix" &&
      grep -qF "hash = \"$sri\";" "$cs_out/nixpkgs/pkgs/by-name/to/totaldrop/package.nix" &&
      grep -qF "$src_sha512  totaldrop-$ver.tar.gz" "$cs_out/aports/testing/totaldrop/APKBUILD" &&
-     grep -qF "https://github.com/totaldrop-app/totaldrop-linux/releases/download/linux-v$ver/totaldrop-$ver-x86_64.AppImage" "$cs_out/appimagehub/data/TotalDrop" &&
+     grep -qF "CARGO_PROFILE_RELEASE_LTO=false" "$cs_out/aports/testing/totaldrop/APKBUILD" &&
+     grep -qF "https://github.com/totaldrop-app/totaldrop-linux/releases/download/linux-v$ver/TotalDrop-$ver-x86_64.AppImage" "$cs_out/appimagehub/data/TotalDrop" &&
      grep -qF "\"release_tag\": \"linux-v$ver\"" "$cs_out/am-appman/totaldrop.json" &&
      grep -qF '(`packaging/snap/snapcraft.yaml`)' "$cs_out/snap-store/RELEASE_NOTES.md" &&
      grep -qF "SNAPCRAFT_STORE_CREDENTIALS" "$cs_out/snap-store/RELEASE_NOTES.md"; then
