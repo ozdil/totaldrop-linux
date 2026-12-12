@@ -1085,7 +1085,12 @@ impl qobject::Transfer {
         if p.as_os_str().is_empty() {
             return false;
         }
-        RUNTIME.block_on(desktop::open_folder(&p))
+        RUNTIME
+            .block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(2), desktop::open_folder(&p))
+                    .await
+            })
+            .unwrap_or(false)
     }
 
     fn reveal_in_file_manager(&self, path: &QString) -> bool {
@@ -1098,7 +1103,15 @@ impl qobject::Transfer {
         if p.as_os_str().is_empty() {
             return false;
         }
-        RUNTIME.block_on(desktop::reveal_in_file_manager(&p))
+        RUNTIME
+            .block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    desktop::reveal_in_file_manager(&p),
+                )
+                .await
+            })
+            .unwrap_or(false)
     }
 }
 

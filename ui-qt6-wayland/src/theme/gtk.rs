@@ -87,10 +87,12 @@ impl Colour {
 /// (prefers-color-scheme: …)` block for that scheme. Variables set for one
 /// kind of widget are not the palette and are skipped.
 ///
-/// Values are hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb()` or
-/// `rgba()` with commas or spaces, or a reference to a colour defined
-/// earlier (`@name`, `var(--name)`). Anything else (`shade()`, `mix()`,
-/// `color-mix()` and the like) is skipped.
+/// Values are hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb()` /
+/// `rgba()`, `hsl()` / `hsla()`, `oklch()`, GTK functions (`alpha()`,
+/// `shade()`, `lighter()`, `darker()`, `mix()`), CSS Color 5 `color-mix()`
+/// (`srgb`, `srgb-linear`, `oklab`, `oklch`), or references (`@name`,
+/// `var(--name[, fallback])`) resolved across a fixed-point pass. Unknown or
+/// non-finite expressions are skipped.
 pub fn define_colors(css: &str, dark: bool) -> HashMap<String, Colour> {
     // A last statement may end with the file instead of a `;`.
     let css = strip_comments(css) + ";";
@@ -281,7 +283,7 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> Rgb {
 
 fn parse_angle_deg(s: &str) -> Option<f64> {
     let s = s.trim();
-    if let Some(r) = s.strip_suffix("deg") {
+    let v = if let Some(r) = s.strip_suffix("deg") {
         r.trim().parse::<f64>().ok()
     } else if let Some(r) = s.strip_suffix("turn") {
         r.trim().parse::<f64>().ok().map(|v| v * 360.0)
@@ -292,16 +294,18 @@ fn parse_angle_deg(s: &str) -> Option<f64> {
             .map(|v| v * 180.0 / std::f64::consts::PI)
     } else {
         s.parse::<f64>().ok()
-    }
+    }?;
+    v.is_finite().then_some(v)
 }
 
 fn parse_pct_or_num(s: &str, max: f64) -> Option<f64> {
     let s = s.trim();
-    if let Some(p) = s.strip_suffix('%') {
+    let v = if let Some(p) = s.strip_suffix('%') {
         p.trim().parse::<f64>().ok().map(|v| v / 100.0)
     } else {
         s.parse::<f64>().ok().map(|v| v / max)
-    }
+    }?;
+    v.is_finite().then_some(v)
 }
 
 fn oklab_to_linear_srgb(l: f64, a: f64, b: f64) -> (f64, f64, f64) {
@@ -388,6 +392,8 @@ fn parse_color_and_pct(s: &str, known: &HashMap<String, Colour>) -> Option<(Colo
     if let Some((color_part, pct_part)) = s.rsplit_once(char::is_whitespace)
         && pct_part.ends_with('%')
         && let Ok(p) = pct_part.trim_end_matches('%').parse::<f64>()
+        && p.is_finite()
+        && (0.0..=100.0).contains(&p)
         && let Some(c) = eval_color(color_part, known)
     {
         return Some((c, Some(p / 100.0)));
@@ -399,13 +405,21 @@ fn parse_color_and_pct(s: &str, known: &HashMap<String, Colour>) -> Option<(Colo
 pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour> {
     let v = value.trim();
 
-    // Check variable or theme reference
-    let reference = v.strip_prefix('@').or_else(|| {
-        v.strip_prefix("var(--")
-            .and_then(|var_inner| var_inner.strip_suffix(')'))
-    });
-    if let Some(name) = reference {
+    // Check `@name` theme reference
+    if let Some(name) = v.strip_prefix('@') {
         return known.get(&name.trim().replace('-', "_")).copied();
+    }
+    // Check `var(--name)` or `var(--name, fallback)`
+    if let Some(inner) = v.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
+        let args = split_func_args(inner);
+        let name = args.first()?.trim().strip_prefix("--")?;
+        if let Some(col) = known.get(&name.trim().replace('-', "_")).copied() {
+            return Some(col);
+        }
+        if let Some(fallback) = args.get(1) {
+            return eval_color(fallback, known);
+        }
+        return None;
     }
 
     // CSS Color keywords
@@ -550,7 +564,7 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
             return None;
         };
         let l = parse_pct_or_num(l_str, 1.0)?;
-        let c = c_str.trim().parse::<f64>().ok()?;
+        let c = c_str.trim().parse::<f64>().ok().filter(|n| n.is_finite())?;
         let h = parse_angle_deg(h_str)?;
         let alpha = match alpha_str {
             Some(a) => parse_pct_or_num(a, 1.0)?.clamp(0.0, 1.0),
@@ -583,7 +597,12 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
             return None;
         }
         let col = eval_color(args.first()?, known)?;
-        let factor = args.get(1)?.trim().parse::<f64>().ok()?;
+        let factor = args
+            .get(1)?
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())?;
         let r = (f64::from(col.rgb.0) * factor).round().clamp(0.0, 255.0) as u8;
         let g = (f64::from(col.rgb.1) * factor).round().clamp(0.0, 255.0) as u8;
         let b = (f64::from(col.rgb.2) * factor).round().clamp(0.0, 255.0) as u8;
@@ -661,10 +680,10 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
             (Some(p1), Some(p2)) => {
                 let sum = p1 + p2;
                 if sum <= 0.0 {
-                    (0.5, 0.5)
-                } else {
-                    (p1 / sum, p2 / sum)
+                    // CSS Color 5 §2.1: both percentages summing to 0% is invalid.
+                    return None;
                 }
+                (p1 / sum, p2 / sum)
             }
             (Some(p1), None) => (p1.clamp(0.0, 1.0), (1.0 - p1).clamp(0.0, 1.0)),
             (None, Some(p2)) => ((1.0 - p2).clamp(0.0, 1.0), p2.clamp(0.0, 1.0)),
@@ -691,7 +710,7 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
                     (linear_to_srgb(b_lin) * 255.0).round().clamp(0.0, 255.0) as u8,
                 )
             }
-            "oklch" => {
+            "oklch" | "oklch shorter hue" => {
                 let (l1, c1_val, h1) = rgb_to_oklch(c1.rgb);
                 let (l2, c2_val, h2) = rgb_to_oklch(c2.rgb);
 
@@ -709,7 +728,22 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
 
                 oklch_to_rgb(l, c, h)
             }
-            _ => {
+            "srgb-linear" => {
+                let (r1, g1, b1) = rgb_to_linear_srgb(c1.rgb);
+                let (r2, g2, b2) = rgb_to_linear_srgb(c2.rgb);
+                Rgb(
+                    (linear_to_srgb(w1 * r1 + w2 * r2) * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    (linear_to_srgb(w1 * g1 + w2 * g2) * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                    (linear_to_srgb(w1 * b1 + w2 * b2) * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                )
+            }
+            "srgb" => {
                 // srgb interpolation
                 let r = (w1 * f64::from(c1.rgb.0) + w2 * f64::from(c2.rgb.0))
                     .round()
@@ -722,6 +756,7 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
                     .clamp(0.0, 255.0) as u8;
                 Rgb(r, g, b)
             }
+            _ => return None,
         };
 
         return Some(Colour { rgb, alpha });
@@ -951,8 +986,8 @@ fn theme_css_in(roots: &[PathBuf], name: &str, dark: bool) -> Option<PathBuf> {
 pub fn theme_css(name: &str, dark: bool) -> Option<PathBuf> {
     let roots = theme_roots(
         super::host::data_dir(),
-        dirs::home_dir(),
-        std::env::var_os("XDG_DATA_DIRS").as_deref(),
+        super::host::home_dir(),
+        super::host::env().xdg_data_dirs.as_deref(),
     );
     theme_css_in(&roots, name, dark)
 }
@@ -1085,6 +1120,37 @@ mod tests {
         assert_eq!(c["test_mix"].rgb.hex(), "#800080");
         assert!(c.contains_key("test_color_mix_srgb"));
         assert!(c.contains_key("test_color_mix_oklab"));
+    }
+
+    #[test]
+    fn css_color_4_cycles_fallbacks_and_invalid_values() {
+        let css = r#"
+            @define-color cycle_a @cycle_b;
+            @define-color cycle_b @cycle_c;
+            @define-color cycle_c @cycle_a;
+            @define-color valid_after #123456;
+            :root {
+                --with-fallback: var(--does-not-exist, #3584e4);
+                --zero-mix: color-mix(in srgb, #ff0000 0%, #00ff00 0%);
+                --bad-space: color-mix(in bogus, #ff0000 50%, #00ff00 50%);
+                --ok-linear: color-mix(in srgb-linear, #ffffff 50%, #000000 50%);
+                --nan-hsl: hsl(NaN, 100%, 50%);
+                --nan-oklch: oklch(0.6 NaN 140);
+                --nan-shade: shade(#102030, NaN);
+            }
+        "#;
+        let c = define_colors(css, false);
+        assert!(!c.contains_key("cycle_a"));
+        assert!(!c.contains_key("cycle_b"));
+        assert!(!c.contains_key("cycle_c"));
+        assert_eq!(c["valid_after"].rgb.hex(), "#123456");
+        assert_eq!(c["with_fallback"].rgb.hex(), "#3584e4");
+        assert!(!c.contains_key("zero_mix"));
+        assert!(!c.contains_key("bad_space"));
+        assert!(c.contains_key("ok_linear"));
+        assert!(!c.contains_key("nan_hsl"));
+        assert!(!c.contains_key("nan_oklch"));
+        assert!(!c.contains_key("nan_shade"));
     }
 
     #[test]

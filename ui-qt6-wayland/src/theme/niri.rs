@@ -14,8 +14,9 @@ pub const DEFAULT_NIRI_RADIUS: i32 = 12;
 
 /// Whether Niri is the active compositor in this session.
 pub fn running() -> bool {
-    std::env::var_os("NIRI_SOCKET").is_some()
-        || host::env()
+    let env = host::env();
+    env.niri_socket.is_some()
+        || env
             .xdg_current_desktop
             .split(':')
             .any(|d| d.eq_ignore_ascii_case("niri"))
@@ -26,7 +27,8 @@ pub fn config_path() -> Option<PathBuf> {
     host::config_dir().map(|d| d.join("niri/config.kdl"))
 }
 
-/// Strip KDL comments (`//...`, `/*...*/`, `/-`) from the configuration text.
+/// Strip KDL comments (`//...`, nested `/*...*/`, and `/-` node/block comments)
+/// from the configuration text.
 fn strip_kdl_comments(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -44,20 +46,26 @@ fn strip_kdl_comments(s: &str) -> String {
                     }
                 }
                 Some('*') => {
-                    // Block comment
+                    // Nested KDL block comment
                     chars.next();
-                    let mut prev = ' ';
-                    for next_c in chars.by_ref() {
-                        if prev == '*' && next_c == '/' {
-                            break;
+                    let mut depth: usize = 1;
+                    while let Some(next_c) = chars.next() {
+                        if next_c == '/' && chars.peek() == Some(&'*') {
+                            chars.next();
+                            depth += 1;
+                        } else if next_c == '*' && chars.peek() == Some(&'/') {
+                            chars.next();
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
                         }
-                        prev = next_c;
                     }
+                    out.push(' ');
                 }
                 Some('-') => {
-                    // KDL node / token comment `/-`
+                    // KDL slashdash node/block comment `/-`
                     chars.next();
-                    // Skip next whitespace and token
                     while let Some(&ws) = chars.peek() {
                         if ws.is_whitespace() {
                             chars.next();
@@ -65,15 +73,21 @@ fn strip_kdl_comments(s: &str) -> String {
                             break;
                         }
                     }
-                    while let Some(&token_c) = chars.peek() {
-                        if !token_c.is_whitespace()
-                            && token_c != ';'
-                            && token_c != '{'
-                            && token_c != '}'
-                        {
-                            chars.next();
-                        } else {
-                            break;
+                    let mut brace_depth: usize = 0;
+                    for next_c in chars.by_ref() {
+                        match next_c {
+                            '{' => brace_depth += 1,
+                            '}' if brace_depth > 0 => {
+                                brace_depth -= 1;
+                                if brace_depth == 0 {
+                                    break;
+                                }
+                            }
+                            ';' | '\n' if brace_depth == 0 => {
+                                out.push(next_c);
+                                break;
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -101,13 +115,26 @@ pub fn parse_geometry_corner_radius(kdl: &str) -> Option<i32> {
     let mut i = 0;
     while i < tokens.len() {
         if tokens[i] == "geometry-corner-radius" {
-            // Next token should be the number or type tag e.g. (f32)12
+            // Next token should be the number or type tag e.g. (f32)12 or "16".
             if let Some(&val_token) = tokens.get(i + 1) {
-                let stripped = val_token
-                    .trim_matches(|c: char| c == '"' || c == '\'')
-                    .split(')')
-                    .next_back()
-                    .unwrap_or(val_token);
+                let unquoted = if let Some(inner) = val_token
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                {
+                    inner
+                } else if let Some(inner) = val_token
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+                {
+                    inner
+                } else {
+                    val_token
+                };
+                let stripped = unquoted
+                    .strip_prefix('(')
+                    .and_then(|s| s.split_once(')'))
+                    .map(|(_, rest)| rest)
+                    .unwrap_or(unquoted);
                 if let Ok(v) = stripped.parse::<f64>()
                     && v.is_finite()
                 {
@@ -163,6 +190,10 @@ mod tests {
         let node_commented = "/- geometry-corner-radius 24\ngeometry-corner-radius 12";
         assert_eq!(parse_geometry_corner_radius(node_commented), Some(12));
 
+        let block_commented =
+            "/- window-rule {\n  geometry-corner-radius 24\n}\ngeometry-corner-radius 11";
+        assert_eq!(parse_geometry_corner_radius(block_commented), Some(11));
+
         let quoted = r#"geometry-corner-radius "16""#;
         assert_eq!(parse_geometry_corner_radius(quoted), Some(16));
 
@@ -174,5 +205,27 @@ mod tests {
 
         let clamped_low = "geometry-corner-radius -10";
         assert_eq!(parse_geometry_corner_radius(clamped_low), Some(0));
+    }
+
+    #[test]
+    fn rejects_non_finite_malformed_and_commented_kdl_inputs() {
+        for bad in [
+            "geometry-corner-radius NaN",
+            "geometry-corner-radius -NaN",
+            "geometry-corner-radius inf",
+            "geometry-corner-radius -inf",
+            "geometry-corner-radius (f32)NaN",
+            r#"geometry-corner-radius "16"#,
+            r#"geometry-corner-radius "invalid"#,
+            "/* unclosed comment geometry-corner-radius 16",
+            "/*/ geometry-corner-radius 16",
+            "/* outer /* inner */ geometry-corner-radius 16 */",
+        ] {
+            assert_eq!(parse_geometry_corner_radius(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            parse_geometry_corner_radius("geometry-corner-radius 1000000"),
+            Some(64)
+        );
     }
 }
