@@ -206,6 +206,25 @@ pub fn parse_ron_bool(s: &str) -> Option<bool> {
     None
 }
 
+/// Locate a named RON field (`field: value`) on an identifier boundary and
+/// return the trimmed remainder immediately following `:`.
+fn find_ron_field<'a>(clean: &'a str, field: &str) -> Option<&'a str> {
+    let mut offset = 0;
+    while let Some(rel) = clean[offset..].find(field) {
+        let start = offset + rel;
+        let end = start + field.len();
+        let before_ok = clean[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        if before_ok && let Some(rest) = clean[end..].trim_start().strip_prefix(':') {
+            return Some(rest.trim_start());
+        }
+        offset = end;
+    }
+    None
+}
+
 /// Parse an RGB colour from a RON value string.
 ///
 /// Supports:
@@ -224,9 +243,7 @@ pub fn parse_ron_color(s: &str) -> Option<Rgb> {
     // Try finding named fields like red:, green:, blue: or r:, g:, b:
     let parse_channel = |field_names: &[&str]| -> Option<f64> {
         for field in field_names {
-            if let Some(pos) = clean.find(field) {
-                let rest = clean[pos + field.len()..].trim_start();
-                let rest = rest.strip_prefix(':').unwrap_or(rest).trim_start();
+            if let Some(rest) = find_ron_field(&clean, field) {
                 let num_str: String = rest
                     .chars()
                     .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
@@ -295,21 +312,24 @@ pub fn parse_ron_color(s: &str) -> Option<Rgb> {
 }
 
 /// Parse corner radii metrics from a RON string.
+///
+/// Accepts both scalar fields (`radius_s: 8`) and COSMIC's 4-corner tuple/array
+/// form (`radius_s: (8.0, 8.0, 8.0, 8.0)` or `[8.0, 8.0, 8.0, 8.0]`).
 pub fn parse_ron_corner_radii(s: &str) -> CornerRadii {
     let clean = strip_comments(s);
     let mut radii = CornerRadii::default();
 
     let parse_field = |field: &str| -> Option<i32> {
-        if let Some(pos) = clean.find(field) {
-            let rest = clean[pos + field.len()..].trim_start();
-            let rest = rest.strip_prefix(':').unwrap_or(rest).trim_start();
-            let num_str: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_digit() || *c == '-')
-                .collect();
-            if let Ok(v) = num_str.parse::<i32>() {
-                return Some(v.clamp(0, 64));
-            }
+        let rest = find_ron_field(&clean, field)?;
+        let rest = rest.trim_start_matches(['(', '[']).trim_start();
+        let num_str: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+            .collect();
+        if let Ok(v) = num_str.parse::<f64>()
+            && v.is_finite()
+        {
+            return Some((v.round() as i32).clamp(0, 64));
         }
         None
     };
@@ -462,6 +482,44 @@ mod tests {
         let radii = parse_ron_corner_radii(missing);
         assert_eq!(radii.radius_s, 8);
         assert_eq!(radii.radius_m, 12);
+    }
+
+    #[test]
+    fn parses_libcosmic_tuple_radii_and_adversarial_ron() {
+        // Real libcosmic 4-corner tuple format.
+        let libcosmic = "(
+            radius_0: (0.0, 0.0, 0.0, 0.0),
+            radius_xs: (4.0, 4.0, 4.0, 4.0),
+            radius_s: (6.0, 6.0, 6.0, 6.0),
+            radius_m: (14.5, 14.5, 14.5, 14.5),
+            radius_l: [-100.0, -100.0, -100.0, -100.0],
+            radius_xl: (999999.0, 999999.0, 999999.0, 999999.0),
+        )";
+        let radii = parse_ron_corner_radii(libcosmic);
+        assert_eq!(radii.radius_0, 0);
+        assert_eq!(radii.radius_xs, 4);
+        assert_eq!(radii.radius_s, 6);
+        assert_eq!(radii.radius_m, 15);
+        assert_eq!(radii.radius_l, 0);
+        assert_eq!(radii.radius_xl, 64);
+
+        // Out-of-order named channels inside wrapper structs must not match letters in struct names.
+        assert_eq!(
+            parse_ron_color("Rgba(b: 0, g: 128, r: 255)"),
+            Some(Rgb(255, 128, 0))
+        );
+        assert_eq!(
+            parse_ron_color("Srgba(alpha: 1.0, blue: 0.8, green: 0.5, red: 0.2)"),
+            Some(Rgb(51, 128, 204))
+        );
+
+        // Unclosed comments, `/*/`, empty strings, and non-finite inputs never panic or misparse.
+        assert_eq!(parse_ron_bool("/* unclosed comment true"), None);
+        assert_eq!(parse_ron_bool("/*/ true"), None);
+        assert_eq!(parse_ron_bool(""), None);
+        assert_eq!(parse_ron_color("/* unclosed #ffffff"), None);
+        assert_eq!(parse_ron_color("/*/ #ffffff"), None);
+        assert_eq!(parse_ron_color("(red: NaN, green: 0.5, blue: inf)"), None);
     }
 
     #[test]

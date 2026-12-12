@@ -93,7 +93,12 @@ fn wayland_scanner_program() -> std::ffi::OsString {
     {
         return env_scanner;
     }
-    if let Some(pc_scanner) = pkg_config_var("wayland-scanner", "wayland_scanner") {
+    // During cross-compilation, PKG_CONFIG queries the target sysroot whose
+    // wayland-scanner binary is for the target architecture; run host
+    // wayland-scanner from PATH instead.
+    if env::var_os("PKG_CONFIG_ALLOW_CROSS").is_none()
+        && let Some(pc_scanner) = pkg_config_var("wayland-scanner", "wayland_scanner")
+    {
         return pc_scanner.into();
     }
     "wayland-scanner".into()
@@ -303,7 +308,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 #[cfg(target_os = "linux")]
 fn pkg_config_xcb(arg: &str, prefix: &str) -> Result<Vec<String>, String> {
-    let out = std::process::Command::new("pkg-config")
+    let out = Command::new(pkg_config_program())
         .args([arg, "xcb"])
         .output()
         .map_err(|e| format!("libxcb development files missing (could not run pkg-config: {e})"))?;

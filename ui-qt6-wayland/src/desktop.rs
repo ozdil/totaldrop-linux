@@ -333,7 +333,6 @@ pub async fn notify(title: String, body: String) {
 /// passing an open file descriptor.
 /// On the host, invokes `org.freedesktop.FileManager1.ShowItems` via D-Bus.
 /// Returns `true` if opened via sandbox portal or host D-Bus, `false` otherwise.
-#[allow(dead_code)]
 pub async fn reveal_in_file_manager(path: &Path) -> bool {
     let abs_path = if path.is_absolute() {
         path.to_path_buf()
@@ -383,7 +382,6 @@ pub async fn reveal_in_file_manager(path: &Path) -> bool {
 
 /// Open folder in file manager, using sandbox portal or host D-Bus ShowItems.
 /// Returns `true` if opened via sandbox portal or host D-Bus, `false` otherwise.
-#[allow(dead_code)]
 pub async fn open_folder(path: &Path) -> bool {
     reveal_in_file_manager(path).await
 }
