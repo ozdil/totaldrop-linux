@@ -55,11 +55,11 @@ jobs:
         with:
           name: linux-tar-gz-x86_64
           path: |
-            ${{ runner.temp }}/dist-tar-gz-x86_64/totaldrop-linux-0.3.0-beta.6-x86_64.tar.gz
+            ${{ runner.temp }}/dist-tar-gz-x86_64/totaldrop-linux-0.3.0-beta.7-x86_64.tar.gz
             ${{ runner.temp }}/dist-tar-gz-x86_64/SHA256SUMS
           if-no-files-found: error
       - name: Attest Sigstore OIDC build provenance on release tags
         if: startsWith(github.ref, 'refs/tags/linux-tar-gz-x86_64-v')
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v2.4.0
         with:
-          subject-path: ${{ runner.temp }}/dist-tar-gz-x86_64/totaldrop-linux-0.3.0-beta.6-x86_64.tar.gz
+          subject-path: ${{ runner.temp }}/dist-tar-gz-x86_64/totaldrop-linux-0.3.0-beta.7-x86_64.tar.gz

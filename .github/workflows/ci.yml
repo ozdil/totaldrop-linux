@@ -78,7 +78,7 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm]
     # Debian 13 (Qt 6.8) multi-arch digest shared with packaging-common/containers/debian.Dockerfile:
     # totaldrop-linux targets Qt 6.8+, whereas Ubuntu 24.04 host apt ships Qt 6.4.
-    container: debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
     steps:
       - name: Install Qt 6 development packages, QML modules, and D-Bus
         run: |

@@ -81,6 +81,7 @@ pub mod qobject {
         #[qproperty(QString, shown_text, cxx_name = "shownText")]
         #[qproperty(bool, shown_short, cxx_name = "shownShort")]
         #[qproperty(bool, shown_hidden, cxx_name = "shownHidden")]
+        #[qproperty(QString, web_url, cxx_name = "webUrl")]
         type Transfer = super::TransferRust;
 
         /// Scan `paths`, reserve a code, then wait for the receiver and send.
@@ -108,6 +109,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "shownChars"]
         fn shown_chars(self: &Transfer) -> i32;
+
+        /// Whether `text` contains hidden control or Bidi characters (#770).
+        #[qinvokable]
+        #[cxx_name = "hasHiddenChars"]
+        fn has_hidden_chars(self: &Transfer, text: &QString) -> bool;
 
         /// The clipboard's text exactly, or empty (#326).
         #[qinvokable]
@@ -154,8 +160,8 @@ pub mod qobject {
         #[cxx_name = "codeFromLink"]
         fn code_from_link(self: &Transfer, text: &QString) -> QString;
 
-        /// `name \t bytes \t is-folder` for a local path or file URL; a
-        /// folder is -1 bytes until `measure` answers.
+        /// JSON `{"name", "bytes", "dir"}` for a local path or file URL; a
+        /// folder is -1 bytes until `measure` answers (#770).
         #[qinvokable]
         fn describe(self: &Transfer, path: &QString) -> QString;
 
@@ -180,10 +186,11 @@ pub mod qobject {
         #[cxx_name = "readQrImage"]
         fn read_qr_image(self: Pin<&mut Transfer>, title: &QString);
 
-        /// Save the rendezvous server. False if it is not a wss:// URL.
+        /// Save the rendezvous server. Returns `""` on success, `"invalid"` if
+        /// it is not a valid `wss://` URL, or `"storage"` if writing failed.
         #[qinvokable]
         #[cxx_name = "saveServer"]
-        fn save_server(self: Pin<&mut Transfer>, url: &QString) -> bool;
+        fn save_server(self: Pin<&mut Transfer>, url: &QString) -> QString;
 
         /// Turn privacy mode on or off and keep the choice. False, and
         /// unchanged, if the choice could not be saved.
@@ -199,6 +206,16 @@ pub mod qobject {
         /// A desktop notification, for when the window is in the background.
         #[qinvokable]
         fn notify(self: &Transfer, title: &QString, body: &QString);
+
+        /// Open the received folder (or `path`) in the desktop's file manager.
+        #[qinvokable]
+        #[cxx_name = "openFolder"]
+        fn open_folder(self: &Transfer, path: &QString) -> bool;
+
+        /// Reveal `path` (or `savedTo`) in the desktop's file manager.
+        #[qinvokable]
+        #[cxx_name = "revealInFileManager"]
+        fn reveal_in_file_manager(self: &Transfer, path: &QString) -> bool;
 
         /// Files chosen in the file chooser.
         #[qsignal]
@@ -236,6 +253,31 @@ struct Session {
     generation: AtomicU64,
 }
 
+impl Session {
+    /// Stop the running operation and decline any unanswered offer, as
+    /// Cancel does.
+    fn cancel(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        if let Ok(s) = self.stop.lock() {
+            s.stop();
+        }
+        let pending = self.offer.lock().ok().and_then(|mut o| o.take());
+        if let Some(offer) = pending {
+            TRANSFERS.spawn(&RUNTIME, async move {
+                let _ = offer.decline().await;
+            });
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // If QML destroys `Transfer` before `stop_all` runs, `SESSIONS` can
+        // no longer upgrade its `Weak<Session>` (#359).
+        self.cancel();
+    }
+}
+
 /// The sessions of every `Transfer` the window made, so quitting can stop
 /// them (#433).
 static SESSIONS: Mutex<Vec<Weak<Session>>> = Mutex::new(Vec::new());
@@ -247,19 +289,14 @@ static SESSIONS: Mutex<Vec<Weak<Session>>> = Mutex::new(Vec::new());
 pub fn stop_all() {
     let sessions: Vec<Arc<Session>> = SESSIONS
         .lock()
-        .map(|s| s.iter().filter_map(Weak::upgrade).collect())
+        .map(|mut s| {
+            let live = s.iter().filter_map(Weak::upgrade).collect();
+            s.retain(|w| w.strong_count() > 0);
+            live
+        })
         .unwrap_or_default();
     for session in sessions {
-        session.generation.fetch_add(1, Ordering::SeqCst);
-        if let Ok(s) = session.stop.lock() {
-            s.stop();
-        }
-        let pending = session.offer.lock().ok().and_then(|mut o| o.take());
-        if let Some(offer) = pending {
-            TRANSFERS.spawn(&RUNTIME, async move {
-                let _ = offer.decline().await;
-            });
-        }
+        session.cancel();
     }
 }
 
@@ -306,6 +343,9 @@ pub struct TransferRust {
     shown_short: bool,
     /// The text holds characters `shown_text` names by their code.
     shown_hidden: bool,
+    /// Normalized single `http://` or `https://` URL when the received
+    /// text is one safe web link, or empty (#54).
+    web_url: QString,
     session: Arc<Session>,
 }
 
@@ -325,22 +365,39 @@ struct Shown {
     short: bool,
     /// Some characters are named by their code.
     hidden: bool,
+    /// Normalized ASCII `http://` or `https://` URL when `text` is a single
+    /// safe web link (#54), or empty.
+    web_url: String,
+}
+
+fn text_has_hidden_chars(text: &str) -> bool {
+    // Only named characters make it differ; \r\n is shown as \n.
+    reveal_text(text) != text.replace("\r\n", "\n")
 }
 
 fn shown(text: &str) -> Shown {
     let revealed = reveal_text(text);
-    // Only named characters make it differ; \r\n is shown as \n.
     let hidden = revealed != text.replace("\r\n", "\n");
+    // Never offer Open link when the payload holds hidden characters (#54, T17).
+    // Store the exact RFC 3986-encoded form passed to QDesktopServices::openUrl
+    // so the confirmation dialog always shows the exact URL that will open.
+    let web_url = if hidden {
+        String::new()
+    } else {
+        crate::bridge::launcher::rfc3986_web_url(text).unwrap_or_default()
+    };
     match revealed.char_indices().nth(SHOWN_CHARS) {
         Some((at, _)) => Shown {
             text: revealed[..at].to_owned(),
             short: true,
             hidden,
+            web_url,
         },
         None => Shown {
             text: revealed,
             short: false,
             hidden,
+            web_url,
         },
     }
 }
@@ -367,11 +424,34 @@ fn strings(l: &QStringList) -> Vec<String> {
         .collect()
 }
 
-fn path_of(s: &str) -> PathBuf {
-    match s.strip_prefix("file://") {
-        Some(rest) => PathBuf::from(desktop::percent_decode(rest)),
-        None => PathBuf::from(s),
+fn path_of(s: &str) -> Option<PathBuf> {
+    if s.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+    {
+        desktop::local_file_url_to_path(s)
+    } else if s.is_empty() || s.contains('\0') {
+        None
+    } else {
+        Some(PathBuf::from(s))
     }
+}
+
+fn describe_json(path: &str) -> String {
+    let Some(p) = path_of(path) else {
+        return serde_json::json!({ "name": "", "bytes": 0, "dir": false }).to_string();
+    };
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // A folder's size can take minutes to add up; it comes later, by
+    // `measure`, and is -1 until then.
+    let (bytes, dir) = match std::fs::metadata(&p) {
+        Ok(m) if m.is_dir() => (-1, true),
+        Ok(m) => (i64::try_from(m.len()).unwrap_or(i64::MAX), false),
+        Err(_) => (0, false),
+    };
+    serde_json::json!({ "name": name, "bytes": bytes, "dir": dir }).to_string()
 }
 
 /// The error kinds QML knows (Strings: `error` + kind).
@@ -385,6 +465,7 @@ fn kind(e: &totaldrop_core::Error) -> &'static str {
         E::Stopped => "Stopped",
         E::Code(_) => "InvalidCode",
         E::Rendezvous(_) if e.is_bad_server_address() => "BadServer",
+        E::Rendezvous(_) if e.is_rate_limited() => "RateLimited",
         E::Rendezvous(_) => "Server",
         E::Connect(_) => "Connect",
         E::InvalidOffer(_) => "InvalidOffer",
@@ -498,6 +579,7 @@ impl qobject::Transfer {
         self.as_mut().set_shown_text(QString::default());
         self.as_mut().set_shown_short(false);
         self.as_mut().set_shown_hidden(false);
+        self.as_mut().set_web_url(QString::default());
         self.as_mut().set_stage(stage);
         g
     }
@@ -512,6 +594,7 @@ impl qobject::Transfer {
         self.as_mut().set_error_kind(QString::from(kind));
         self.as_mut().set_error_detail(QString::from(detail));
         self.as_mut().set_error_cause(QString::from(cause));
+        self.as_mut().set_web_url(QString::default());
         let stage = if kind == "Declined" && self.side() == Role::Send {
             Stage::Declined
         } else {
@@ -588,7 +671,7 @@ impl qobject::Transfer {
     }
 
     fn send(self: Pin<&mut Self>, paths: &QStringList, strong: bool) {
-        let paths: Vec<PathBuf> = strings(paths).iter().map(|p| path_of(p)).collect();
+        let paths: Vec<PathBuf> = strings(paths).iter().filter_map(|p| path_of(p)).collect();
         if paths.is_empty() {
             return;
         }
@@ -615,6 +698,10 @@ impl qobject::Transfer {
 
     fn shown_chars(&self) -> i32 {
         count(SHOWN_CHARS)
+    }
+
+    fn has_hidden_chars(&self, text: &QString) -> bool {
+        text_has_hidden_chars(&text.to_string())
     }
 
     fn clipboard_text(&self) -> QString {
@@ -704,7 +791,7 @@ impl qobject::Transfer {
             server: self.opts_server(),
             paths: self.route(),
         };
-        let session = self.rust().session.clone();
+        let session = Arc::downgrade(&self.rust().session);
         let stop = self.stop_handle();
         self.spawn(async move {
             match IncomingOffer::connect_with(&opts, &code, &stop).await {
@@ -712,14 +799,18 @@ impl qobject::Transfer {
                     let s = offer.summary().clone();
                     let words = offer.words().to_vec();
                     // Cancel bumps the generation before it takes the offer,
-                    // so an offer that comes back after a cancel is told to
-                    // stop here instead of being kept.
-                    let stale = match session.offer.lock() {
-                        Ok(mut o) if session.generation.load(Ordering::SeqCst) == g => {
-                            *o = Some(offer);
-                            None
-                        }
-                        _ => Some(offer),
+                    // so an offer that comes back after a cancel (or after
+                    // the session was dropped) is told to stop here instead
+                    // of being kept.
+                    let stale = match session.upgrade() {
+                        Some(session) => match session.offer.lock() {
+                            Ok(mut o) if session.generation.load(Ordering::SeqCst) == g => {
+                                *o = Some(offer);
+                                None
+                            }
+                            _ => Some(offer),
+                        },
+                        None => Some(offer),
                     };
                     if let Some(offer) = stale {
                         let _ = offer.stop().await;
@@ -823,6 +914,8 @@ impl qobject::Transfer {
                                 .set_shown_text(QString::from(seen.text.as_str()));
                             obj.as_mut().set_shown_short(seen.short);
                             obj.as_mut().set_shown_hidden(seen.hidden);
+                            obj.as_mut()
+                                .set_web_url(QString::from(seen.web_url.as_str()));
                             obj.as_mut().set_received_text(QString::from(text.as_str()));
                             obj.as_mut().set_stage(Stage::Done);
                         }
@@ -856,30 +949,15 @@ impl qobject::Transfer {
     }
 
     fn cancel(mut self: Pin<&mut Self>) {
-        self.rust()
-            .session
-            .generation
-            .fetch_add(1, Ordering::SeqCst);
-        // The running operation tells the other side and cleans up.
-        self.stop_handle().stop();
-        // An unanswered offer is declined, so the sender hears why.
-        let pending = self
-            .rust()
-            .session
-            .offer
-            .lock()
-            .ok()
-            .and_then(|mut o| o.take());
-        if let Some(offer) = pending {
-            TRANSFERS.spawn(&RUNTIME, async move {
-                let _ = offer.decline().await;
-            });
-        }
+        // The running operation tells the other side and cleans up; an
+        // unanswered offer is declined, so the sender hears why.
+        self.rust().session.cancel();
         // A received text is kept no longer than it is on screen.
         self.as_mut().set_received_text(QString::default());
         self.as_mut().set_shown_text(QString::default());
         self.as_mut().set_shown_short(false);
         self.as_mut().set_shown_hidden(false);
+        self.as_mut().set_web_url(QString::default());
         self.as_mut().set_is_text(false);
         self.as_mut().set_stage(Stage::Idle);
     }
@@ -910,19 +988,7 @@ impl qobject::Transfer {
     }
 
     fn describe(&self, path: &QString) -> QString {
-        let p = path_of(&path.to_string());
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        // A folder's size can take minutes to add up; it comes later, by
-        // `measure`, and is -1 until then.
-        let (bytes, dir) = match std::fs::metadata(&p) {
-            Ok(m) if m.is_dir() => (-1, true),
-            Ok(m) => (i64::try_from(m.len()).unwrap_or(i64::MAX), false),
-            Err(_) => (0, false),
-        };
-        QString::from(format!("{name}\t{bytes}\t{}", u8::from(dir)).as_str())
+        QString::from(describe_json(&path.to_string()).as_str())
     }
 
     fn measure(self: Pin<&mut Self>, path: &QString) {
@@ -932,7 +998,9 @@ impl qobject::Transfer {
             let Ok(_turn) = MEASURING.acquire().await else {
                 return;
             };
-            let dir = path_of(&path);
+            let Some(dir) = path_of(&path) else {
+                return;
+            };
             let bytes = tokio::task::spawn_blocking(move || desktop::folder_size(&dir))
                 .await
                 .unwrap_or(0);
@@ -943,9 +1011,8 @@ impl qobject::Transfer {
     fn local_paths(&self, urls: &QList<QUrl>) -> QStringList {
         list(
             urls.iter()
-                .map(|u| u.to_string())
-                .filter(|u| u.starts_with("file://"))
-                .map(|u| path_of(&u).display().to_string()),
+                .filter_map(|u| desktop::local_file_url_to_path(&u.to_string()))
+                .map(|p| p.display().to_string()),
         )
     }
 
@@ -979,22 +1046,26 @@ impl qobject::Transfer {
         });
     }
 
-    fn save_server(mut self: Pin<&mut Self>, url: &QString) -> bool {
+    fn save_server(mut self: Pin<&mut Self>, url: &QString) -> QString {
         let url = url.to_string();
         if !Settings::valid_server(&url) {
-            return false;
+            return QString::from("invalid");
         }
         let mut s = Settings::load();
         s.server = Some(url.clone());
-        let _ = s.save();
+        if !s.save() {
+            return QString::from("storage");
+        }
         self.as_mut().set_server(QString::from(&url));
-        true
+        QString::from("")
     }
 
     fn reset_server(mut self: Pin<&mut Self>) {
         let mut s = Settings::load();
         s.server = None;
-        let _ = s.save();
+        if !s.save() {
+            return;
+        }
         self.as_mut()
             .set_server(QString::from(totaldrop_core::rendezvous::DEFAULT_SERVER));
     }
@@ -1002,6 +1073,32 @@ impl qobject::Transfer {
     fn notify(&self, title: &QString, body: &QString) {
         let (t, b) = (title.to_string(), body.to_string());
         RUNTIME.spawn(desktop::notify(t, b));
+    }
+
+    fn open_folder(&self, path: &QString) -> bool {
+        let p = if path.is_empty() {
+            PathBuf::from(self.saved_to.to_string())
+        } else {
+            let s = path.to_string();
+            desktop::local_file_url_to_path(&s).unwrap_or_else(|| PathBuf::from(s))
+        };
+        if p.as_os_str().is_empty() {
+            return false;
+        }
+        RUNTIME.block_on(desktop::open_folder(&p))
+    }
+
+    fn reveal_in_file_manager(&self, path: &QString) -> bool {
+        let p = if path.is_empty() {
+            PathBuf::from(self.saved_to.to_string())
+        } else {
+            let s = path.to_string();
+            desktop::local_file_url_to_path(&s).unwrap_or_else(|| PathBuf::from(s))
+        };
+        if p.as_os_str().is_empty() {
+            return false;
+        }
+        RUNTIME.block_on(desktop::reveal_in_file_manager(&p))
     }
 }
 
@@ -1013,9 +1110,13 @@ impl cxx_qt::Initialize for qobject::Transfer {
         }
         let s = Settings::load();
         let default = totaldrop_core::rendezvous::DEFAULT_SERVER;
+        let server = s
+            .server
+            .as_deref()
+            .filter(|u| Settings::valid_server(u))
+            .unwrap_or(default);
         self.as_mut().set_default_server(QString::from(default));
-        self.as_mut()
-            .set_server(QString::from(s.server.as_deref().unwrap_or(default)));
+        self.as_mut().set_server(QString::from(server));
         self.as_mut().set_privacy_mode(s.privacy_mode);
         self.as_mut().set_destination(QString::from(
             desktop::downloads().display().to_string().as_str(),
@@ -1025,12 +1126,39 @@ impl cxx_qt::Initialize for qobject::Transfer {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::Ordering;
+    use std::future::Future;
+    use std::net::{SocketAddr, UdpSocket};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
-    use super::{SESSIONS, SHOWN_CHARS, Session, connect_kind, kind, send_kind, shown, stop_all};
+    use super::{
+        RUNTIME, SESSIONS, SHOWN_CHARS, Session, TRANSFERS, connect_kind, kind, send_kind, shown,
+        stop_all,
+    };
     use totaldrop_core::Error as E;
+    use totaldrop_core::pairing::{DeviceKeys, issue_certificate};
+    use totaldrop_core::relay::Gate;
+    use totaldrop_core::secure::{HandshakeInput, handshake_on};
+    use totaldrop_core::transfer::{
+        Progress, Source, SourceEntry, accept, receive_offer, send_files,
+    };
+    use totaldrop_core::transport::{
+        EndpointKey, Paths, endpoint, receiver_connection, sender_connection,
+    };
+    use totaldrop_core::{ReceiveReport, Result as CoreResult, SendReport, Stop};
+    use totaldrop_proto::wire::{Entry, EntryKind};
+
+    /// `SESSIONS` and `TRANSFERS` are process-wide statics, so tests that
+    /// drive them run one at a time.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn lock_serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     /// Quitting stops a live transfer as Cancel does: its stop is set,
     /// and its generation moves on, so what it still queues for the
@@ -1038,6 +1166,7 @@ mod tests {
     /// `Transfer` only registers its session.
     #[test]
     fn quitting_stops_every_live_transfer() {
+        let _turn = lock_serial();
         let session = Arc::new(Session::default());
         if let Ok(mut sessions) = SESSIONS.lock() {
             sessions.push(Arc::downgrade(&session));
@@ -1051,6 +1180,346 @@ mod tests {
             before,
             "its later events are dropped"
         );
+    }
+
+    /// If QML destroys `Transfer` before `stop_all` runs, `SESSIONS` can no
+    /// longer upgrade its `Weak<Session>`; dropping `Session` itself must
+    /// stop the running transfer (#359).
+    #[test]
+    fn dropping_a_session_stops_its_transfer() {
+        let _turn = lock_serial();
+        let session = Arc::new(Session::default());
+        if let Ok(mut sessions) = SESSIONS.lock() {
+            sessions.push(Arc::downgrade(&session));
+        }
+        let stop = session.stop.lock().map(|s| s.clone()).unwrap_or_default();
+        drop(session);
+        stop_all();
+        assert!(
+            stop.is_stopped(),
+            "dropping the session stopped its transfer"
+        );
+    }
+
+    fn memory_entries() -> Vec<SourceEntry> {
+        let bytes: Arc<[u8]> = Arc::from(vec![0x5a_u8; 6 << 20]);
+        (0..3)
+            .map(|n| SourceEntry {
+                entry: Entry {
+                    path: vec![format!("part-{n}.bin")],
+                    kind: EntryKind::File,
+                    size: bytes.len() as u64,
+                    // Stream reset cuts the file before its hash is checked.
+                    hash: Some([0u8; 32]),
+                    mtime: None,
+                },
+                source: Some(Source::Bytes(Arc::clone(&bytes))),
+            })
+            .collect()
+    }
+
+    fn temp_dest(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("td-linux-close-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Two authenticated loopback QUIC endpoints and their secure session,
+    /// connected over a paced pipe (~9 MB/s) whose `silent` flag can drop
+    /// every packet in both directions to simulate a peer that disappeared.
+    /// Returns the sender future, receiver future, a `Notify` signalled once
+    /// the first MiB has arrived, the `silent` switch, and both endpoints so
+    /// their UDP drivers live for the whole test.
+    async fn loopback_transfer(
+        dest: PathBuf,
+        send_stop: Stop,
+        recv_stop: Stop,
+    ) -> (
+        impl Future<Output = CoreResult<SendReport>> + Send + 'static,
+        impl Future<Output = CoreResult<ReceiveReport>> + Send + 'static,
+        Arc<tokio::sync::Notify>,
+        Arc<AtomicBool>,
+        impl Send + 'static,
+    ) {
+        let (ka, kb) = (
+            EndpointKey::generate().unwrap(),
+            EndpointKey::generate().unwrap(),
+        );
+        let sa = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let sb = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let (sender_ep, pa, _) = endpoint(sa, &ka, &kb.public()).unwrap();
+        let (receiver_ep, pb, _) = endpoint(sb, &kb, &ka.public()).unwrap();
+        let (mut a_out, a_in, mut b_out, b_in) =
+            (pa.outgoing, pa.incoming, pb.outgoing, pb.incoming);
+        let silent = Arc::new(AtomicBool::new(false));
+        let silent_ab = Arc::clone(&silent);
+        tokio::spawn(async move {
+            while let Some(first) = a_out.recv().await {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                if !silent_ab.load(Ordering::SeqCst) {
+                    let _ = b_in.send(first).await;
+                }
+                for _ in 1..16 {
+                    let Ok(d) = a_out.try_recv() else { break };
+                    if !silent_ab.load(Ordering::SeqCst) {
+                        let _ = b_in.send(d).await;
+                    }
+                }
+            }
+        });
+        let silent_ba = Arc::clone(&silent);
+        tokio::spawn(async move {
+            while let Some(d) = b_out.recv().await {
+                if !silent_ba.load(Ordering::SeqCst) {
+                    let _ = a_in.send(d).await;
+                }
+            }
+        });
+        let gate = Gate::default();
+        gate.open();
+        let paths = Paths {
+            direct: Vec::new(),
+            relay: Some(gate),
+            relay_only: true,
+        };
+        let (skeys, rkeys) = (
+            DeviceKeys::generate().unwrap(),
+            DeviceKeys::generate().unwrap(),
+        );
+        let (scert, rcert) = (issue_certificate(&skeys), issue_certificate(&rkeys));
+        let input = |keys, peer| HandshakeInput {
+            keys,
+            peer,
+            psk: [9; 32],
+            mailbox_id: [5; 16],
+        };
+        let wait = Duration::from_secs(10);
+        let recv_side = async {
+            let conn = receiver_connection(&receiver_ep, &paths, wait)
+                .await
+                .unwrap();
+            let (send, recv) = conn.open_bi().await.unwrap();
+            let chan = handshake_on(send, recv, input(&rkeys, &scert), true)
+                .await
+                .unwrap();
+            (conn, chan)
+        };
+        let send_side = async {
+            let (conn, send, recv) = sender_connection(&sender_ep, &paths, wait).await.unwrap();
+            let chan = handshake_on(send, recv, input(&skeys, &rcert), false)
+                .await
+                .unwrap();
+            (conn, chan)
+        };
+        let ((receiver, mut rchan), (sender, schan)) = tokio::join!(recv_side, send_side);
+        let entries = memory_entries();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let started_tx = Arc::clone(&started);
+
+        let send_fut = async move {
+            let r = send_files(
+                &sender,
+                schan,
+                &skeys,
+                entries,
+                false,
+                Arc::new(|_, _| {}),
+                &send_stop,
+            )
+            .await;
+            if r.is_err() {
+                sender.close(0u32.into(), b"failed");
+            }
+            r
+        };
+        let recv_fut = async move {
+            let offer = receive_offer(&mut rchan, &scert).await?;
+            let on_progress: Progress = Arc::new(move |done, _| {
+                if done >= 1 << 20 {
+                    started_tx.notify_one();
+                }
+            });
+            let r = accept(&receiver, rchan, offer, &dest, on_progress, &recv_stop).await;
+            receiver.close(0u32.into(), b"done");
+            r
+        };
+        (
+            send_fut,
+            recv_fut,
+            started,
+            silent,
+            (sender_ep, receiver_ep),
+        )
+    }
+
+    struct AbortOnDrop(tokio::task::AbortHandle);
+
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    fn close_while_sending(drop_session_first: bool) {
+        let _turn = lock_serial();
+        let dest = temp_dest(if drop_session_first { "drop" } else { "send" });
+        let session = Arc::new(Session::default());
+        if let Ok(mut sessions) = SESSIONS.lock() {
+            sessions.push(Arc::downgrade(&session));
+        }
+        let stop = session.stop.lock().map(|s| s.clone()).unwrap_or_default();
+        let (send_fut, recv_fut, started, _, _eps) =
+            RUNTIME.block_on(loopback_transfer(dest.clone(), stop, Stop::new()));
+
+        TRANSFERS.spawn(&RUNTIME, async move {
+            let _ = send_fut.await;
+        });
+        let recv = RUNTIME.spawn(recv_fut);
+        let _guard = AbortOnDrop(recv.abort_handle());
+
+        RUNTIME.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), started.notified())
+                .await
+                .expect("the transfer started moving bytes");
+        });
+
+        let closed_at = Instant::now();
+        if drop_session_first {
+            drop(session);
+        }
+        stop_all();
+        let ended = RUNTIME.block_on(crate::quit::finish(
+            &TRANSFERS,
+            totaldrop_core::portmap::released(),
+            crate::quit::STOPPING,
+        ));
+        assert!(ended, "the stopped send finished within quit::STOPPING");
+        assert!(closed_at.elapsed() < Duration::from_secs(2));
+
+        let err = RUNTIME
+            .block_on(async { tokio::time::timeout(Duration::from_secs(2), recv).await })
+            .expect("the receiver heard the cancel within 2 s")
+            .unwrap()
+            .expect_err("the transfer was cancelled");
+        assert!(
+            matches!(err, E::Cancelled(ref reason) if reason == "stopped"),
+            "expected Cancelled(\"stopped\"), got {err:?}"
+        );
+        assert_eq!(kind(&err), "Cancelled");
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    /// #359: closing the window while sending sends the same cancel as Stop
+    /// within quit::STOPPING, and the receiver sees `Cancelled("stopped")`
+    /// rather than a connection error.
+    #[test]
+    fn closing_the_window_while_sending_tells_the_receiver() {
+        close_while_sending(false);
+    }
+
+    /// #359: if QML drops `Transfer` before `stop_all` runs, the receiver
+    /// still hears `Cancelled("stopped")` within quit::STOPPING.
+    #[test]
+    fn dropping_session_while_sending_tells_the_receiver() {
+        close_while_sending(true);
+    }
+
+    /// #359: closing the window while receiving tells the sender it stopped
+    /// and removes partial files before exiting.
+    #[test]
+    fn closing_the_window_while_receiving_tells_the_sender() {
+        let _turn = lock_serial();
+        let dest = temp_dest("recv");
+        let session = Arc::new(Session::default());
+        if let Ok(mut sessions) = SESSIONS.lock() {
+            sessions.push(Arc::downgrade(&session));
+        }
+        let stop = session.stop.lock().map(|s| s.clone()).unwrap_or_default();
+        let (send_fut, recv_fut, started, _, _eps) =
+            RUNTIME.block_on(loopback_transfer(dest.clone(), Stop::new(), stop));
+
+        let send = RUNTIME.spawn(send_fut);
+        let _guard = AbortOnDrop(send.abort_handle());
+        TRANSFERS.spawn(&RUNTIME, async move {
+            let _ = recv_fut.await;
+        });
+
+        RUNTIME.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), started.notified())
+                .await
+                .expect("the transfer started moving bytes");
+        });
+
+        let closed_at = Instant::now();
+        stop_all();
+        let ended = RUNTIME.block_on(crate::quit::finish(
+            &TRANSFERS,
+            totaldrop_core::portmap::released(),
+            crate::quit::STOPPING,
+        ));
+        assert!(ended, "the stopped receive finished within quit::STOPPING");
+        assert!(closed_at.elapsed() < Duration::from_secs(2));
+
+        let err = RUNTIME
+            .block_on(async { tokio::time::timeout(Duration::from_secs(2), send).await })
+            .expect("the sender heard the cancel within 2 s")
+            .unwrap()
+            .expect_err("the transfer was cancelled");
+        assert!(
+            matches!(err, E::Cancelled(ref reason) if reason == "stopped"),
+            "expected Cancelled(\"stopped\"), got {err:?}"
+        );
+        assert_eq!(send_kind(&err), "Cancelled");
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    /// #359: closing the window when the peer is gone does not hang; `finish`
+    /// bounds the wait to `quit::STOPPING` (1.5 s) and drops the stuck task.
+    #[test]
+    fn closing_the_window_with_a_silent_peer_is_bounded() {
+        let _turn = lock_serial();
+        let dest = temp_dest("silent");
+        let session = Arc::new(Session::default());
+        if let Ok(mut sessions) = SESSIONS.lock() {
+            sessions.push(Arc::downgrade(&session));
+        }
+        let stop = session.stop.lock().map(|s| s.clone()).unwrap_or_default();
+        let (send_fut, recv_fut, started, silent, _eps) =
+            RUNTIME.block_on(loopback_transfer(dest.clone(), stop, Stop::new()));
+
+        TRANSFERS.spawn(&RUNTIME, async move {
+            let _ = send_fut.await;
+        });
+        let recv = RUNTIME.spawn(recv_fut);
+
+        RUNTIME.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), started.notified())
+                .await
+                .expect("the transfer started moving bytes");
+        });
+
+        // All packets in both directions are dropped from here on.
+        silent.store(true, Ordering::SeqCst);
+        let closed_at = Instant::now();
+        stop_all();
+        let ended = RUNTIME.block_on(crate::quit::finish(
+            &TRANSFERS,
+            totaldrop_core::portmap::released(),
+            crate::quit::STOPPING,
+        ));
+        let elapsed = closed_at.elapsed();
+        assert!(!ended, "the silent peer kept tell_stopped past STOPPING");
+        assert!(
+            elapsed < Duration::from_millis(2200),
+            "closing hung for {elapsed:?}"
+        );
+
+        recv.abort();
+        let _ = RUNTIME.block_on(recv);
+        let _ = std::fs::remove_dir_all(&dest);
     }
 
     #[test]
@@ -1104,5 +1573,102 @@ mod tests {
     fn a_bad_server_address_is_named() {
         let e = E::Rendezvous("the server address must start with wss://".into());
         assert_eq!(kind(&e), "BadServer");
+    }
+
+    #[test]
+    fn a_rate_limited_refusal_is_named() {
+        let e = E::Rendezvous("too many requests".into());
+        assert_eq!(kind(&e), "RateLimited");
+        assert_eq!(connect_kind(&e), "RateLimited");
+        assert_eq!(send_kind(&e), "RateLimited");
+    }
+
+    #[test]
+    fn describe_json_preserves_tabs_html_and_bidi_without_delimiter_injection() {
+        let dir = temp_dest("describe");
+        let name = "a\t9999\t1<b>\u{202E}gpj.exe";
+        let file = dir.join(name);
+        std::fs::write(&file, b"hello").unwrap();
+        let raw = super::describe_json(file.to_str().unwrap());
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["name"].as_str(), Some(name));
+        assert_eq!(v["bytes"].as_i64(), Some(5));
+        assert_eq!(v["dir"].as_bool(), Some(false));
+
+        let dir_raw = super::describe_json(dir.to_str().unwrap());
+        let dv: serde_json::Value = serde_json::from_str(&dir_raw).unwrap();
+        assert_eq!(dv["bytes"].as_i64(), Some(-1));
+        assert_eq!(dv["dir"].as_bool(), Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn path_of_rejects_remote_file_urls_and_nul_bytes() {
+        assert_eq!(
+            super::path_of("file://localhost/tmp/ok.txt"),
+            Some(PathBuf::from("/tmp/ok.txt"))
+        );
+        assert_eq!(super::path_of("file://evil.example/tmp/x"), None);
+        assert_eq!(super::path_of("file:///tmp/a%00b"), None);
+        assert_eq!(super::path_of("/tmp/a\0b"), None);
+        assert_eq!(super::path_of(""), None);
+    }
+
+    #[test]
+    fn detects_hidden_characters_in_outgoing_text() {
+        assert!(!super::text_has_hidden_chars("hello\r\nworld\t!"));
+        assert!(super::text_has_hidden_chars("safe\u{202E}txt"));
+        assert!(super::text_has_hidden_chars("zero\u{200B}width"));
+        assert!(super::text_has_hidden_chars("ctrl\x07bell"));
+    }
+
+    #[test]
+    fn shown_extracts_normalized_single_web_url() {
+        assert_eq!(
+            shown("  HTTPS://münchen.de/rathaus\r\n").web_url,
+            "https://xn--mnchen-3ya.de/rathaus"
+        );
+        assert_eq!(
+            shown("https://аррӏе.com/login").web_url,
+            "https://xn--80ak6aa92e.com/login"
+        );
+        // The shown URL uses the exact RFC 3986 encoding opened by Launcher::openWebUrl.
+        assert_eq!(
+            shown("https://en.wikipedia.org/w/api.php?action=query&titles=A|B").web_url,
+            "https://en.wikipedia.org/w/api.php?action=query&titles=A%7CB"
+        );
+        assert_eq!(
+            shown("https://example.com/docs#a#b").web_url,
+            "https://example.com/docs#a%23b"
+        );
+        // Payloads with hidden characters (bidi/control, lone \r, Unicode
+        // noncharacters) never offer Open link alongside receiveTextHidden.
+        for hidden_payload in [
+            "https://example.com/\u{202E}fdp.exe",
+            "https://example.com/\r",
+            "https://example.com/\u{FDD0}",
+        ] {
+            let s = shown(hidden_payload);
+            assert!(s.hidden, "{hidden_payload:?} should flag hidden");
+            assert_eq!(s.web_url, "", "{hidden_payload:?} must clear web_url");
+        }
+        let crlf = shown("https://example.com/\r\n");
+        assert!(!crlf.hidden);
+        assert_eq!(crlf.web_url, "https://example.com/");
+        for non_link in [
+            "plain note",
+            "http:/é",
+            "http:/éx",
+            "https:/é",
+            "https:/éx",
+            "http://[::ffff:127.0.0.1]/",
+            "See https://totaldrop.app",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "totaldrop://r/7-harbor-rocket",
+            "https://user:pass@evil.example.com/",
+        ] {
+            assert_eq!(shown(non_link).web_url, "", "{non_link:?}");
+        }
     }
 }

@@ -16,8 +16,8 @@ if [ "${1:-}" = "--check-recipe" ]; then
   [ -f "$RECIPE" ] || { echo "missing $RECIPE" >&2; exit 1; }
   [ -e "$DELEGATE" ] || { echo "missing upstream delegate $DELEGATE" >&2; exit 1; }
   grep -q 'unit_id = "linux-tar-gz-x86_64"' "$RECIPE"
-  grep -q 'artifact_name = "totaldrop-linux-0.3.0-beta.6-x86_64.tar.gz"' "$RECIPE"
-  echo "recipe check ok: linux-tar-gz-x86_64 -> totaldrop-linux-0.3.0-beta.6-x86_64.tar.gz"
+  grep -q 'artifact_name = "totaldrop-linux-0.3.0-beta.7-x86_64.tar.gz"' "$RECIPE"
+  echo "recipe check ok: linux-tar-gz-x86_64 -> totaldrop-linux-0.3.0-beta.7-x86_64.tar.gz"
   exit 0
 fi
 
@@ -26,7 +26,7 @@ if [ "${1:-}" = "--package-staged" ]; then
   OUT_DIR="${3:?missing output directory}"
   stage_root=$(mktemp -d)
   trap 'rm -rf "$stage_root"' EXIT
-  pkg_root="$stage_root/totaldrop-linux-0.3.0-beta.6-x86_64"
+  pkg_root="$stage_root/totaldrop-linux-0.3.0-beta.7-x86_64"
   mkdir -p "$pkg_root/bin" "$pkg_root/share/applications" "$pkg_root/share/metainfo" "$pkg_root/share/icons/hicolor/scalable/apps" "$pkg_root/LICENSES"
   for bin_name in totaldrop totaldrop-linux; do
     if [ -f "$STAGE_IN/$bin_name" ]; then
@@ -54,9 +54,9 @@ install -m 0644 "$SRC_DIR/share/icons/hicolor/scalable/apps/app.totaldrop.TotalD
 EOF_INST
   chmod 0755 "$pkg_root/install-user.sh"
   mkdir -p "$OUT_DIR"
-  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$stage_root" "totaldrop-linux-0.3.0-beta.6-x86_64" | gzip -n >"$OUT_DIR/totaldrop-linux-0.3.0-beta.6-x86_64.tar.gz"
-  (cd "$OUT_DIR" && sha256sum "totaldrop-linux-0.3.0-beta.6-x86_64.tar.gz" >SHA256SUMS)
-  echo "packaged linux-tar-gz-x86_64 -> $OUT_DIR/totaldrop-linux-0.3.0-beta.6-x86_64.tar.gz"
+  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$stage_root" "totaldrop-linux-0.3.0-beta.7-x86_64" | gzip -n >"$OUT_DIR/totaldrop-linux-0.3.0-beta.7-x86_64.tar.gz"
+  (cd "$OUT_DIR" && sha256sum "totaldrop-linux-0.3.0-beta.7-x86_64.tar.gz" >SHA256SUMS)
+  echo "packaged linux-tar-gz-x86_64 -> $OUT_DIR/totaldrop-linux-0.3.0-beta.7-x86_64.tar.gz"
   exit 0
 fi
 

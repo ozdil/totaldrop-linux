@@ -11,7 +11,7 @@
 # name with spaces, quotes or a leading "-" reaches the app unchanged, no
 # shell is involved, and on Wayland the window may come to the front. A
 # running TotalDrop takes the files into its open window (one window per
-# session, ui-qt6-wayland/src/instance.rs). Only local files are offered: TotalDrop
+# session, linux/src/instance.rs). Only local files are offered: TotalDrop
 # reads from disk, not from network locations.
 #
 # The menu text comes from l10n/app (desktopSendWith); the block between

@@ -154,6 +154,66 @@ impl Palette {
         self.accent_text = best_text(accent, &[self.background, self.ink, Rgb::WHITE, Rgb::BLACK]);
         self
     }
+
+    /// Return a hardened high-contrast version of this palette meeting WCAG AAA (>= 7:1).
+    pub fn with_high_contrast(mut self) -> Self {
+        let target = if self.dark { Rgb::WHITE } else { Rgb::BLACK };
+
+        if self.ink.contrast(self.background) < 7.0 {
+            let mut resolved = target;
+            for step in 1..=20 {
+                let t = f64::from(step) / 20.0;
+                let candidate = self.ink.mix(target, t);
+                if candidate.contrast(self.background) >= 7.0 {
+                    resolved = candidate;
+                    break;
+                }
+            }
+            self.ink = resolved;
+        }
+
+        if self.muted.contrast(self.background) < 7.0 {
+            let mut resolved = target;
+            for step in 1..=20 {
+                let t = f64::from(step) / 20.0;
+                let candidate = self.muted.mix(target, t);
+                if candidate.contrast(self.background) >= 7.0 {
+                    resolved = candidate;
+                    break;
+                }
+            }
+            self.muted = resolved;
+        }
+
+        // Sharpen rules to create distinct component delimiters.
+        if self.dark {
+            let mut resolved = self.rule;
+            for step in 1..=20 {
+                if resolved.contrast(self.background) >= 3.0 {
+                    break;
+                }
+                let t = f64::from(step) / 20.0;
+                resolved = self.rule.mix(Rgb::WHITE, t);
+            }
+            self.rule = resolved;
+        } else {
+            let mut resolved = self.rule;
+            for step in 1..=20 {
+                if resolved.contrast(self.background) >= 3.0 {
+                    break;
+                }
+                let t = f64::from(step) / 20.0;
+                resolved = self.rule.mix(Rgb::BLACK, t);
+            }
+            self.rule = resolved;
+        }
+
+        if self.accent_text.contrast(self.accent) < 4.5 {
+            self.accent_text = best_text(self.accent, &[Rgb::WHITE, Rgb::BLACK]);
+        }
+
+        self
+    }
 }
 
 #[cfg(test)]
@@ -184,5 +244,40 @@ mod tests {
     fn accent_text_follows_accent() {
         let p = Palette::aurora(true).with_accent(Rgb(255, 159, 10));
         assert!(p.accent_text.contrast(p.accent) >= 4.5);
+
+        let high_lum = Palette::aurora(true).with_accent(Rgb(255, 255, 0));
+        assert!(high_lum.accent_text.contrast(high_lum.accent) >= 4.5);
+
+        let low_lum = Palette::aurora(false).with_accent(Rgb(0, 0, 128));
+        assert!(low_lum.accent_text.contrast(low_lum.accent) >= 4.5);
+    }
+
+    #[test]
+    fn high_contrast_meets_wcag_aaa() {
+        for dark in [false, true] {
+            let p = Palette::aurora(dark).with_high_contrast();
+            assert!(p.ink.contrast(p.background) >= 7.0);
+            assert!(p.muted.contrast(p.background) >= 7.0);
+            assert!(p.rule.contrast(p.background) >= 3.0);
+        }
+
+        // Low contrast edge-case palette (gray-on-dark and gray-on-light)
+        let mut low_dark = Palette::aurora(true);
+        low_dark.ink = Rgb(60, 60, 60);
+        low_dark.muted = Rgb(40, 40, 40);
+        low_dark.rule = low_dark.background;
+        let hardened_dark = low_dark.with_high_contrast();
+        assert!(hardened_dark.ink.contrast(hardened_dark.background) >= 7.0);
+        assert!(hardened_dark.muted.contrast(hardened_dark.background) >= 7.0);
+        assert!(hardened_dark.rule.contrast(hardened_dark.background) >= 3.0);
+
+        let mut low_light = Palette::aurora(false);
+        low_light.ink = Rgb(200, 200, 200);
+        low_light.muted = Rgb(220, 220, 220);
+        low_light.rule = low_light.background;
+        let hardened_light = low_light.with_high_contrast();
+        assert!(hardened_light.ink.contrast(hardened_light.background) >= 7.0);
+        assert!(hardened_light.muted.contrast(hardened_light.background) >= 7.0);
+        assert!(hardened_light.rule.contrast(hardened_light.background) >= 3.0);
     }
 }

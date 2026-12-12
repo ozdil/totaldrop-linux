@@ -38,10 +38,12 @@ fn totaldrop(server: &str) -> Command {
     cmd
 }
 
-fn server() -> Option<String> {
-    std::env::var("TOTALDROP_TEST_SERVER")
-        .ok()
-        .filter(|s| !s.is_empty())
+async fn server() -> String {
+    let (addr, _server, _task) =
+        totaldrop_rendezvous::spawn("127.0.0.1:0".parse().unwrap(), Default::default())
+            .await
+            .unwrap();
+    format!("ws://{addr}")
 }
 
 /// A folder of its own under the temporary folder, removed when dropped.
@@ -186,7 +188,7 @@ fn a_failed_connection_says_why_and_exits_with_1() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_folder_sent_with_the_program_arrives() {
-    let Some(server) = server() else { return };
+    let server = server().await;
     let src_dir = Scratch::new("send-src");
     let src = src_dir.join("photos");
     std::fs::create_dir_all(src.join("beach")).unwrap();
@@ -227,8 +229,8 @@ async fn a_folder_sent_with_the_program_arrives() {
 
 /// Answers the question on stdin with `answer` and returns both sides and
 /// the folder received into.
-async fn answer_with(answer: &'static [u8]) -> Option<(Output, Output, Scratch)> {
-    let server = server()?;
+async fn answer_with(answer: &'static [u8]) -> (Output, Output, Scratch) {
+    let server = server().await;
     let src = Scratch::new("ask-src");
     let file = src.join("note.txt");
     std::fs::write(&file, b"hello").unwrap();
@@ -247,14 +249,12 @@ async fn answer_with(answer: &'static [u8]) -> Option<(Output, Output, Scratch)>
     stdin.write_all(answer).unwrap();
     drop(stdin);
     let (got, sent) = tokio::join!(finish(receiver), finish(sender));
-    Some((got, sent, dest))
+    (got, sent, dest)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn yes_at_the_question_saves_the_file() {
-    let Some((got, sent, dest)) = answer_with(b"yes\n").await else {
-        return;
-    };
+    let (got, sent, dest) = answer_with(b"yes\n").await;
     assert!(got.status.success(), "receiver: {}", stderr(&got));
     assert!(sent.status.success(), "sender: {}", stderr(&sent));
     assert_eq!(std::fs::read(dest.join("note.txt")).unwrap(), b"hello");
@@ -263,9 +263,7 @@ async fn yes_at_the_question_saves_the_file() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_answer_declines_and_the_sender_is_told() {
     // The end of input without a line is no: the default answer.
-    let Some((got, sent, dest)) = answer_with(b"").await else {
-        return;
-    };
+    let (got, sent, dest) = answer_with(b"").await;
     assert!(got.status.success(), "receiver: {}", stderr(&got));
     assert!(stderr(&got).contains("Declined"), "{}", stderr(&got));
     assert_eq!(sent.status.code(), Some(1), "sender: {}", stderr(&sent));
@@ -275,4 +273,358 @@ async fn no_answer_declines_and_the_sender_is_told() {
         stderr(&sent)
     );
     assert!(!dest.join("note.txt").exists());
+}
+
+// Windows rejects ASCII C0 controls (`0x00..=0x1F`, including `\x1b`) when
+// creating real files or folders on NTFS, whereas C1 CSI (`\u{009b}`) and
+// Bidi overrides (`\u{202e}`) are valid NTFS names on every OS.
+#[cfg(unix)]
+const ON_DISK_HOSTILE: (&str, &str) = (
+    "\x1b[31m-\u{009b}31m-\u{202e}",
+    "<U+001B>[31m-<U+009B>31m-<U+202E>",
+);
+#[cfg(not(unix))]
+const ON_DISK_HOSTILE: (&str, &str) = ("\u{009b}31m-\u{202e}", "<U+009B>31m-<U+202E>");
+
+#[test]
+fn destination_errors_name_hidden_characters() {
+    let dir = Scratch::new("hostile-out");
+    let missing = dir.join("missing-\x1b[31m-\u{009b}31m-\u{202e}fdp.exe");
+    let regular = dir.join(format!("file-{}fdp.exe", ON_DISK_HOSTILE.0));
+    std::fs::write(&regular, b"x").unwrap();
+    let expected_regular = format!("file-{}fdp.exe", ON_DISK_HOSTILE.1);
+
+    for (path, expected_tail) in [
+        (&missing, "missing-<U+001B>[31m-<U+009B>31m-<U+202E>fdp.exe"),
+        (&regular, expected_regular.as_str()),
+    ] {
+        let out = totaldrop("ws://127.0.0.1:1")
+            .args(["receive", "7-harbor-rocket", "--yes", "--out"])
+            .arg(path)
+            .output()
+            .unwrap();
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(
+            !err.contains('\x1b') && !err.contains('\u{009b}') && !err.contains('\u{202e}'),
+            "{err:?}"
+        );
+        assert!(err.contains(expected_tail), "{err}");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let ro = dir.join("readonly-\x1b[31m-\u{202e}dir");
+        std::fs::create_dir_all(&ro).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let unprivileged = std::fs::File::create(ro.join("probe")).is_err();
+        let out = totaldrop("ws://127.0.0.1:1")
+            .args(["receive", "7-harbor-rocket", "--yes", "--out"])
+            .arg(&ro)
+            .output()
+            .unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if unprivileged {
+            let err = stderr(&out);
+            assert_eq!(out.status.code(), Some(1), "{err}");
+            assert!(
+                !err.contains('\x1b') && !err.contains('\u{202e}'),
+                "{err:?}"
+            );
+            assert!(err.contains("Cannot write to"), "{err}");
+            assert!(err.contains("readonly-<U+001B>[31m-<U+202E>dir"), "{err}");
+        }
+    }
+}
+
+#[test]
+fn argument_and_code_errors_name_hidden_characters() {
+    let out = totaldrop("ws://127.0.0.1:1")
+        .arg("--\x1b[31m\x1b]2;pwnd\x07\r\u{009b}31m\u{202e}relay-only")
+        .output()
+        .unwrap();
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(
+        !err.contains('\x1b')
+            && !err.contains('\x07')
+            && !err.contains('\r')
+            && !err.contains('\u{009b}')
+            && !err.contains('\u{202e}'),
+        "{err:?}"
+    );
+    assert!(
+        err.contains("<U+001B>[31m<U+001B>]2;pwnd<U+0007><U+000D><U+009B>31m<U+202E>relay-only"),
+        "{err}"
+    );
+
+    for code in ["7-\u{202e}notaword-rocket", "7-\x1b\u{009b}notaword-rocket"] {
+        let out = totaldrop("ws://127.0.0.1:1")
+            .args(["code", code])
+            .output()
+            .unwrap();
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(2), "{err}");
+        assert!(
+            !err.contains('\x1b') && !err.contains('\u{009b}') && !err.contains('\u{202e}'),
+            "{err:?}"
+        );
+        assert!(err.contains("invalid code"), "{err}");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let out = Command::new(env!("CARGO_BIN_EXE_totaldrop"))
+            .arg0("evil-\x1b[31m\x1b]2;pwnd\x07\r\u{009b}31m\u{202e}bin")
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("LANG", "en_US.UTF-8")
+            .arg("--help")
+            .output()
+            .unwrap();
+        let err = stderr(&out);
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.success(), "{err}");
+        assert!(
+            !stdout.contains('\x1b')
+                && !stdout.contains('\x07')
+                && !stdout.contains('\r')
+                && !stdout.contains('\u{009b}')
+                && !stdout.contains('\u{202e}'),
+            "{stdout:?}"
+        );
+        assert!(
+            stdout
+                .contains("evil-<U+001B>[31m<U+001B>]2;pwnd<U+0007><U+000D><U+009B>31m<U+202E>bin"),
+            "{stdout}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_save_prompt_names_hidden_characters_in_the_destination_folder() {
+    let server = server().await;
+    let src = Scratch::new("prompt-src");
+    let file = src.join("note.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    let base = Scratch::new("prompt-dest");
+    let dest = base.join(format!("save-{}here", ON_DISK_HOSTILE.0));
+    std::fs::create_dir_all(&dest).unwrap();
+
+    let (sender, _stdout, code) = start_send(&server, &file);
+    let receiver = totaldrop(&server)
+        .args(["receive", &code, "--out"])
+        .arg(&dest)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (got, _sent) = tokio::join!(finish(receiver), finish(sender));
+    let err = stderr(&got);
+    assert!(got.status.success(), "receiver: {err}");
+    assert!(
+        !err.contains('\x1b') && !err.contains('\u{009b}') && !err.contains('\u{202e}'),
+        "{err:?}"
+    );
+    assert!(
+        err.contains(&format!("save-{}here", ON_DISK_HOSTILE.1)),
+        "{err}"
+    );
+}
+
+#[test]
+fn community_relay_opt_in_accepts_verified_directory_and_rejects_bad_ones() {
+    use totaldrop_core::relay_directory::{DirectorySigningKey, sign_relay_directory};
+    use totaldrop_proto::relay_directory::CommunityRelay;
+
+    let clean_bin = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_totaldrop"));
+        for var in [
+            "TOTALDROP_SERVER",
+            "TOTALDROP_RELAY",
+            "TOTALDROP_STUN",
+            "LANGUAGE",
+            "LC_MESSAGES",
+            "LC_NUMERIC",
+        ] {
+            cmd.env_remove(var);
+        }
+        cmd.env("LC_ALL", "en_US.UTF-8").env("LANG", "en_US.UTF-8");
+        cmd
+    };
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let signer = DirectorySigningKey::generate().unwrap();
+    let key_hex: String = signer
+        .public_key()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let relays = vec![CommunityRelay {
+        id: "eu-fra-1".to_owned(),
+        url: "wss://fra1.relay.example.org/v0/relay".to_owned(),
+        region: "EU Central (Frankfurt)".to_owned(),
+        operator: "Example Community".to_owned(),
+    }];
+    let scratch = Scratch::new("community-relay");
+
+    // Valid directory + explicit --community-relay succeeds.
+    let valid = sign_relay_directory(
+        &signer,
+        1,
+        now.saturating_sub(60),
+        now.saturating_add(3600),
+        relays.clone(),
+    )
+    .unwrap();
+    let valid_path = scratch.join("valid.cbor");
+    std::fs::write(&valid_path, valid.encode()).unwrap();
+
+    let ok = clean_bin()
+        .arg("--relay-directory")
+        .arg(&valid_path)
+        .args([
+            "--relay-directory-key",
+            &key_hex,
+            "--community-relay",
+            "eu-fra-1",
+            "--relay-directory-min-sequence",
+            "1",
+            "--relay-only",
+            "code",
+            "7-harbor-rocket",
+        ])
+        .output()
+        .unwrap();
+    assert!(ok.status.success(), "{}", stderr(&ok));
+
+    // Anti-rollback: directory sequence below --relay-directory-min-sequence fails with exit 2.
+    let rollback = clean_bin()
+        .arg("--relay-directory")
+        .arg(&valid_path)
+        .args([
+            "--relay-directory-key",
+            &key_hex,
+            "--community-relay",
+            "eu-fra-1",
+            "--relay-directory-min-sequence",
+            "2",
+            "code",
+            "7-harbor-rocket",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(rollback.status.code(), Some(2), "{}", stderr(&rollback));
+    assert!(
+        stderr(&rollback).contains("sequence 1 is older than minimum 2"),
+        "{}",
+        stderr(&rollback)
+    );
+
+    // Tampered directory fails with exit code 2.
+    let mut tampered = valid.clone();
+    tampered.relays[0].url = "wss://evil.relay.example.org/v0/relay".to_owned();
+    let tampered_path = scratch.join("tampered.cbor");
+    std::fs::write(&tampered_path, tampered.encode()).unwrap();
+    let bad_sig = clean_bin()
+        .arg("--relay-directory")
+        .arg(&tampered_path)
+        .args([
+            "--relay-directory-key",
+            &key_hex,
+            "--community-relay",
+            "eu-fra-1",
+            "code",
+            "7-harbor-rocket",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_sig.status.code(), Some(2), "{}", stderr(&bad_sig));
+    assert!(
+        stderr(&bad_sig).contains("signature verification failed"),
+        "{}",
+        stderr(&bad_sig)
+    );
+
+    // Expired directory fails with exit code 2.
+    let expired = sign_relay_directory(
+        &signer,
+        2,
+        now.saturating_sub(7200),
+        now.saturating_sub(60),
+        relays,
+    )
+    .unwrap();
+    let expired_path = scratch.join("expired.cbor");
+    std::fs::write(&expired_path, expired.encode()).unwrap();
+    let exp = clean_bin()
+        .arg("--relay-directory")
+        .arg(&expired_path)
+        .args([
+            "--relay-directory-key",
+            &key_hex,
+            "--community-relay",
+            "eu-fra-1",
+            "code",
+            "7-harbor-rocket",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(exp.status.code(), Some(2), "{}", stderr(&exp));
+    assert!(stderr(&exp).contains("expired"), "{}", stderr(&exp));
+
+    // Combining --relay with --community-relay fails with exit code 2.
+    let conflict = clean_bin()
+        .arg("--relay-directory")
+        .arg(&valid_path)
+        .args([
+            "--relay",
+            "wss://relay.example.org/v0/relay",
+            "--relay-directory-key",
+            &key_hex,
+            "--community-relay",
+            "eu-fra-1",
+            "code",
+            "7-harbor-rocket",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(conflict.status.code(), Some(2), "{}", stderr(&conflict));
+    assert!(
+        stderr(&conflict).contains("cannot be used with"),
+        "{}",
+        stderr(&conflict)
+    );
+
+    // Setting TOTALDROP_RELAY in the environment also conflicts with --community-relay.
+    let env_conflict = clean_bin()
+        .env("TOTALDROP_RELAY", "wss://relay.example.org/v0/relay")
+        .arg("--relay-directory")
+        .arg(&valid_path)
+        .args([
+            "--relay-directory-key",
+            &key_hex,
+            "--community-relay",
+            "eu-fra-1",
+            "code",
+            "7-harbor-rocket",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        env_conflict.status.code(),
+        Some(2),
+        "{}",
+        stderr(&env_conflict)
+    );
+    assert!(
+        stderr(&env_conflict).contains("cannot be used with"),
+        "{}",
+        stderr(&env_conflict)
+    );
 }

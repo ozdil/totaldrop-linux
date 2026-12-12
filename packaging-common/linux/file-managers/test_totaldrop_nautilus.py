@@ -4,7 +4,7 @@
 # Tests for the Nautilus extension, without Nautilus: `gi` is replaced by
 # a stand-in that records what the extension asks of it.
 #
-#   python3 -I packaging-common/linux/file-managers/test_totaldrop_nautilus.py
+#   python3 -I packaging/linux/file-managers/test_totaldrop_nautilus.py
 
 import contextlib
 import importlib.util

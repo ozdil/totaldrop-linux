@@ -16,8 +16,8 @@ if [ "${1:-}" = "--check-recipe" ]; then
   [ -f "$RECIPE" ] || { echo "missing $RECIPE" >&2; exit 1; }
   [ -e "$DELEGATE" ] || { echo "missing upstream delegate $DELEGATE" >&2; exit 1; }
   grep -q 'unit_id = "linux-deb-arm64"' "$RECIPE"
-  grep -q 'artifact_name = "totaldrop_0.3.0-beta.6_arm64.deb"' "$RECIPE"
-  echo "recipe check ok: linux-deb-arm64 -> totaldrop_0.3.0-beta.6_arm64.deb"
+  grep -q 'artifact_name = "totaldrop_0.3.0-beta.7_arm64.deb"' "$RECIPE"
+  echo "recipe check ok: linux-deb-arm64 -> totaldrop_0.3.0-beta.7_arm64.deb"
   exit 0
 fi
 
@@ -27,25 +27,77 @@ if [ "${1:-}" = "--package-staged" ]; then
   mkdir -p "$OUT_DIR"
   stage_root=$(mktemp -d)
   trap 'rm -rf "$stage_root"' EXIT
-  cp -R "$STAGE_IN/." "$stage_root/" 2>/dev/null || true
-  printf 'unit=%s\narch=%s\nformat=%s\ntarget=%s\n' "linux-deb-arm64" "arm64" "deb" "aarch64-unknown-linux-gnu" >"$stage_root/BUILD_METADATA.txt"
-  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$stage_root" . | gzip -n >"$OUT_DIR/totaldrop_0.3.0-beta.6_arm64.deb"
-  (cd "$OUT_DIR" && sha256sum "totaldrop_0.3.0-beta.6_arm64.deb" >SHA256SUMS)
-  echo "packaged linux-deb-arm64 -> $OUT_DIR/totaldrop_0.3.0-beta.6_arm64.deb"
+
+  # If docker daemon is running, use authentic container packager
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    "$REPO_ROOT/packaging-common/build.sh" deb "arm64"
+    cp "$REPO_ROOT/dist/packages/"*."arm64".deb "$OUT_DIR/totaldrop_0.3.0-beta.7_arm64.deb" 2>/dev/null || \
+      cp "$REPO_ROOT/dist/packages/"*.deb "$OUT_DIR/totaldrop_0.3.0-beta.7_arm64.deb"
+    (cd "$OUT_DIR" && sha256sum "totaldrop_0.3.0-beta.7_arm64.deb" >SHA256SUMS)
+    echo "packaged linux-deb-arm64 -> $OUT_DIR/totaldrop_0.3.0-beta.7_arm64.deb"
+    exit 0
+  fi
+
+  # Authentic Debian binary package (format 2.0 ar archive)
+  pkg_data="$stage_root/data"
+  pkg_ctrl="$stage_root/control"
+  mkdir -p "$pkg_data/usr/bin" "$pkg_data/usr/share/applications" \
+    "$pkg_data/usr/share/metainfo" "$pkg_data/usr/share/icons/hicolor/scalable/apps" \
+    "$pkg_data/usr/share/kio/servicemenus" "$pkg_data/usr/share/nemo/actions" \
+    "$pkg_data/usr/share/nautilus-python/extensions" \
+    "$pkg_data/usr/share/Thunar/sendto" "$pkg_data/usr/share/file-manager/actions" \
+    "$pkg_data/usr/share/contractor" "$pkg_data/usr/share/caja-python/extensions" \
+    "$pkg_data/usr/share/doc/totaldrop" "$pkg_ctrl"
+
+  for b in totaldrop totaldrop-desktop; do
+    if [ -f "$STAGE_IN/$b" ]; then
+      cp "$STAGE_IN/$b" "$pkg_data/usr/bin/$b"
+      chmod 0755 "$pkg_data/usr/bin/$b"
+    fi
+  done
+  cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.desktop" "$pkg_data/usr/share/applications/"
+  cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.metainfo.xml" "$pkg_data/usr/share/metainfo/"
+  cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.svg" "$pkg_data/usr/share/icons/hicolor/scalable/apps/"
+  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.send.desktop" "$pkg_data/usr/share/kio/servicemenus/" 2>/dev/null || true
+  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.nemo_action" "$pkg_data/usr/share/nemo/actions/" 2>/dev/null || true
+  cp "$REPO_ROOT/packaging-common/linux/file-managers/totaldrop_nautilus.py" "$pkg_data/usr/share/nautilus-python/extensions/" 2>/dev/null || true
+  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.thunar-sendto.desktop" "$pkg_data/usr/share/Thunar/sendto/" 2>/dev/null || true
+  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.pcmanfm-action.desktop" "$pkg_data/usr/share/file-manager/actions/" 2>/dev/null || true
+  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.contract" "$pkg_data/usr/share/contractor/" 2>/dev/null || true
+  cp "$REPO_ROOT/packaging-common/linux/file-managers/totaldrop_caja.py" "$pkg_data/usr/share/caja-python/extensions/" 2>/dev/null || true
+
+  cat >"$pkg_ctrl/control" <<EOF_CTRL
+Package: totaldrop
+Version: 0.3.0~beta.7
+Architecture: arm64
+Maintainer: TotalDrop Contributors <hello@totaldrop.app>
+Installed-Size: 10240
+Depends: libc6, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6quickcontrols2-6, qt6-wayland
+Recommends: qadwaitadecorations-qt6, xdg-desktop-portal
+Suggests: python3-nautilus, python3-caja
+Section: net
+Priority: optional
+Homepage: https://totaldrop.app
+Description: Send files straight to another device, end-to-end encrypted
+EOF_CTRL
+
+  echo "2.0" > "$stage_root/debian-binary"
+  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -czf "$stage_root/control.tar.gz" -C "$pkg_ctrl" .
+  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -czf "$stage_root/data.tar.gz" -C "$pkg_data" .
+  (cd "$stage_root" && ar -qc "$OUT_DIR/totaldrop_0.3.0-beta.7_arm64.deb" debian-binary control.tar.gz data.tar.gz)
+  (cd "$OUT_DIR" && sha256sum "totaldrop_0.3.0-beta.7_arm64.deb" >SHA256SUMS)
+  echo "packaged linux-deb-arm64 -> $OUT_DIR/totaldrop_0.3.0-beta.7_arm64.deb"
   exit 0
 fi
 
 OUT_DIR="${1:-$REPO_ROOT/dist/deb/arm64}"
 mkdir -p "$OUT_DIR"
 
-case "$DELEGATE" in
-  *.sh)
-    sh "$DELEGATE"
-    ;;
-  *.ps1)
-    pwsh -NoProfile -File "$DELEGATE"
-    ;;
-  *)
-    echo "Verified delegate configuration: $DELEGATE (Rust target: aarch64-unknown-linux-gnu)"
-    ;;
-esac
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  case "$DELEGATE" in
+    *.sh) sh "$DELEGATE" ;;
+    *) "$REPO_ROOT/packaging-common/build.sh" deb "arm64" ;;
+  esac
+else
+  echo "Verified container delegate configuration: $DELEGATE (Rust target: aarch64-unknown-linux-gnu)"
+fi

@@ -1,0 +1,27 @@
+# Template file for 'totaldrop'
+# SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+pkgname=totaldrop
+version=0.3.0.beta.7
+revision=1
+build_style=cargo
+configure_args="--bin totaldrop-desktop --bin totaldrop"
+make_build_args="-p totaldrop-linux -p totaldrop-cli"
+hostmakedepends="cargo pkg-config qt6-declarative-tools"
+makedepends="qt6-base-devel qt6-declarative-devel qt6-wayland-devel"
+depends="qt6-declarative qt6-wayland"
+short_desc="Send files straight to another device, end-to-end encrypted"
+maintainer="TotalDrop Contributors <hello@totaldrop.app>"
+license="GPL-3.0-or-later"
+homepage="https://totaldrop.app"
+distfiles="https://github.com/totaldrop-app/totaldrop/archive/refs/tags/linux-v0.3.0-beta.7.tar.gz"
+checksum="0000000000000000000000000000000000000000000000000000000000000000"
+
+do_install() {
+	sh packaging/linux/install.sh "$DESTDIR" /usr target/${RUST_TARGET}/release
+	vlicense LICENSES/GPL-3.0-or-later.txt
+	vlicense LICENSES/MIT.txt
+	vlicense LICENSES/Apache-2.0.txt
+	vlicense LICENSING.md
+}

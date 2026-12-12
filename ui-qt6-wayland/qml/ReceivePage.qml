@@ -11,6 +11,7 @@ Page {
     id: page
 
     required property Transfer transfer
+    property Launcher launcher: null
     property string initialCode: ""
     // A code typed in: another launch does not replace it.
     readonly property bool hasInput: field.text.trim() !== ""
@@ -205,7 +206,7 @@ Page {
             // its implicit width, and the stack leaves it at the left.
             Item { Layout.fillHeight: true; Layout.fillWidth: true }
             Mark { size: 140; sending: page.phase === "connecting"; Layout.alignment: Qt.AlignHCenter }
-            Label { text: Strings.s.receiveConnecting; color: Theme.muted; Layout.alignment: Qt.AlignHCenter }
+            StageHeading { text: Strings.s.receiveConnecting; color: Theme.muted; Layout.alignment: Qt.AlignHCenter }
             Label {
                 text: page.connectingCode
                 visible: text !== ""
@@ -224,7 +225,7 @@ Page {
         ColumnLayout {
             spacing: Theme.s16
 
-            Label {
+            StageHeading {
                 text: page.transfer.isText ? Strings.s.receiveOfferText : Strings.s.receiveOffer
                 color: Theme.ink
                 font.pointSize: Qt.application.font.pointSize * 1.5
@@ -255,6 +256,7 @@ Page {
                             color: Theme.ink
                             elide: Text.ElideMiddle
                             textFormat: Text.PlainText
+                            horizontalAlignment: Text.AlignLeft
                             Layout.fillWidth: true
                             Layout.topMargin: Theme.s8
                             Layout.bottomMargin: Theme.s8
@@ -270,6 +272,7 @@ Page {
             VerificationWords { words: page.transfer.words; Layout.fillWidth: true; Layout.topMargin: Theme.s8 }
             Label {
                 text: page.transfer.isText ? Strings.s.receiveOfferTextNote : page.transfer.destination
+                textFormat: Text.PlainText
                 color: Theme.muted
                 elide: Text.ElideMiddle
                 Layout.fillWidth: true
@@ -319,6 +322,8 @@ Page {
             shownText: page.phase === "done" ? page.transfer.shownText : ""
             shortened: page.phase === "done" && page.transfer.shownShort
             hidden: page.phase === "done" && page.transfer.shownHidden
+            webUrl: page.phase === "done" ? page.transfer.webUrl : ""
+            launcher: page.launcher
             onCopyText: page.transfer.copyText(page.transfer.receivedText)
             detail: page.phase === "failed" ? page.transfer.errorDetail : ""
             cause: page.phase === "failed" ? page.transfer.errorCause : ""
