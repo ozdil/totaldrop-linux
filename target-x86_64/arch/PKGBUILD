@@ -6,7 +6,7 @@
 # desktop application and the CLI.
 
 pkgname=totaldrop
-_ver=0.3.0-beta.6
+_ver=0.3.0-beta.7
 pkgver=${_ver//-/_}
 pkgrel=1
 pkgdesc='Send files straight to another device, end-to-end encrypted'

@@ -20,7 +20,7 @@ ColumnLayout {
 
     Mark { size: 140; sending: true; Layout.alignment: Qt.AlignHCenter; Layout.bottomMargin: Theme.s16 }
 
-    Label {
+    StageHeading {
         text: p.title
         color: Theme.ink
         font.pointSize: Qt.application.font.pointSize * 1.5
@@ -37,13 +37,14 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Label {
-            text: Strings.f("progressPercent", { percent: Math.floor(p.fraction * 100) })
+            text: Strings.percent(p.done, p.total)
             color: Theme.ink
             font.features: { "tnum": 1 }
         }
         Item { Layout.fillWidth: true }
         Label {
-            text: Strings.size(p.done) + " / " + Strings.size(p.total)
+            // Keep "done / total" left to right in RTL; Strings.size already isolates each value (#493).
+            text: "\u2066" + Strings.size(p.done) + " / " + Strings.size(p.total) + "\u2069"
             color: Theme.muted
             font.features: { "tnum": 1 }
         }

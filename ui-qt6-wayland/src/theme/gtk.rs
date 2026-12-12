@@ -11,7 +11,8 @@
 //! same way (GTK 4) or with the older `theme_*` names (GTK 3). This module
 //! turns those into a [`Palette`]; Adwaita stands in for anything missing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::color::{Palette, Rgb, best_text};
@@ -91,7 +92,6 @@ impl Colour {
 /// earlier (`@name`, `var(--name)`). Anything else (`shade()`, `mix()`,
 /// `color-mix()` and the like) is skipped.
 pub fn define_colors(css: &str, dark: bool) -> HashMap<String, Colour> {
-    let mut out: HashMap<String, Colour> = HashMap::new();
     // A last statement may end with the file instead of a `;`.
     let css = strip_comments(css) + ";";
     // The headers of the blocks the current statement is in.
@@ -99,6 +99,8 @@ pub fn define_colors(css: &str, dark: bool) -> HashMap<String, Colour> {
     let mut start = 0;
     // Braces and semicolons in a quoted string are text.
     let mut quote: Option<char> = None;
+    let mut raw_decls: Vec<(String, String)> = Vec::new();
+
     for (i, ch) in css.char_indices() {
         match (quote, ch) {
             (Some(q), c) if c == q => quote = None,
@@ -109,8 +111,8 @@ pub fn define_colors(css: &str, dark: bool) -> HashMap<String, Colour> {
         if quote.is_some() || !matches!(ch, ';' | '{' | '}') {
             continue;
         }
-        let s = css[start..i].trim();
-        start = i + ch.len_utf8();
+        let s = css.get(start..i).unwrap_or("").trim();
+        start = i.saturating_add(ch.len_utf8());
         match ch {
             '{' => {
                 blocks.push(s.to_owned());
@@ -123,24 +125,48 @@ pub fn define_colors(css: &str, dark: bool) -> HashMap<String, Colour> {
             _ => {}
         }
         if let Some((name, value)) = declaration(s, &blocks, dark) {
-            let reference = value.strip_prefix('@').or_else(|| {
-                value
-                    .strip_prefix("var(--")
-                    .and_then(|v| v.strip_suffix(')'))
-            });
-            let colour = match reference {
-                Some(other) => out.get(&other.trim().replace('-', "_")).copied(),
-                None => css_colour(value),
-            };
-            if let Some(c) = colour {
-                out.insert(name, c);
-            }
+            raw_decls.push((name, value.to_string()));
         }
         // A block's last declaration may lack its `;`.
         if ch == '}' {
             blocks.pop();
         }
     }
+
+    // 2-pass / fixed-point forward reference resolution following CSS cascade order
+    let mut resolved_decls: Vec<Option<Colour>> = vec![None; raw_decls.len()];
+    for _ in 0..10 {
+        let mut progressed = false;
+        let mut current_map: HashMap<String, Colour> = HashMap::new();
+        for (i, (name, _)) in raw_decls.iter().enumerate() {
+            if let Some(c) = resolved_decls.get(i).copied().flatten() {
+                current_map.insert(name.clone(), c);
+            }
+        }
+        for (i, (name, value)) in raw_decls.iter().enumerate() {
+            if resolved_decls.get(i).copied().flatten().is_some() {
+                continue;
+            }
+            if let Some(c) = eval_color(value, &current_map) {
+                if let Some(slot) = resolved_decls.get_mut(i) {
+                    *slot = Some(c);
+                }
+                current_map.insert(name.clone(), c);
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+
+    let mut out: HashMap<String, Colour> = HashMap::new();
+    for (i, (name, _)) in raw_decls.iter().enumerate() {
+        if let Some(c) = resolved_decls.get(i).copied().flatten() {
+            out.insert(name.clone(), c);
+        }
+    }
+
     out
 }
 
@@ -194,8 +220,215 @@ fn strip_comments(s: &str) -> String {
 }
 
 /// One CSS colour value.
-fn css_colour(value: &str) -> Option<Colour> {
+#[allow(dead_code)]
+pub fn css_colour(value: &str) -> Option<Colour> {
+    eval_color(value, &HashMap::new())
+}
+
+fn split_func_args(inner: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0;
+    for c in inner.chars() {
+        match c {
+            '(' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' => {
+                if depth > 0 {
+                    depth -= 1;
+                }
+                cur.push(c);
+            }
+            ',' if depth == 0 => {
+                args.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        args.push(cur.trim().to_string());
+    }
+    args
+}
+
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> Rgb {
+    let h = (h % 360.0 + 360.0) % 360.0;
+    let s = s.clamp(0.0, 1.0);
+    let l = l.clamp(0.0, 1.0);
+
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+
+    let (r1, g1, b1) = match (h / 60.0) as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+
+    Rgb(
+        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+fn parse_angle_deg(s: &str) -> Option<f64> {
+    let s = s.trim();
+    if let Some(r) = s.strip_suffix("deg") {
+        r.trim().parse::<f64>().ok()
+    } else if let Some(r) = s.strip_suffix("turn") {
+        r.trim().parse::<f64>().ok().map(|v| v * 360.0)
+    } else if let Some(r) = s.strip_suffix("rad") {
+        r.trim()
+            .parse::<f64>()
+            .ok()
+            .map(|v| v * 180.0 / std::f64::consts::PI)
+    } else {
+        s.parse::<f64>().ok()
+    }
+}
+
+fn parse_pct_or_num(s: &str, max: f64) -> Option<f64> {
+    let s = s.trim();
+    if let Some(p) = s.strip_suffix('%') {
+        p.trim().parse::<f64>().ok().map(|v| v / 100.0)
+    } else {
+        s.parse::<f64>().ok().map(|v| v / max)
+    }
+}
+
+fn oklab_to_linear_srgb(l: f64, a: f64, b: f64) -> (f64, f64, f64) {
+    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+
+    let l_lin = l_ * l_ * l_;
+    let m_lin = m_ * m_ * m_;
+    let s_lin = s_ * s_ * s_;
+
+    let r_lin = 4.0767416621 * l_lin - 3.3077115913 * m_lin + 0.2309699292 * s_lin;
+    let g_lin = -1.2684380046 * l_lin + 2.6097574011 * m_lin - 0.3413193965 * s_lin;
+    let b_lin = -0.0041960863 * l_lin - 0.7034186147 * m_lin + 1.7076147010 * s_lin;
+
+    (r_lin, g_lin, b_lin)
+}
+
+fn linear_to_srgb(c: f64) -> f64 {
+    if c <= 0.0031308 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn srgb_to_linear(c: f64) -> f64 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn rgb_to_linear_srgb(rgb: Rgb) -> (f64, f64, f64) {
+    (
+        srgb_to_linear(f64::from(rgb.0) / 255.0),
+        srgb_to_linear(f64::from(rgb.1) / 255.0),
+        srgb_to_linear(f64::from(rgb.2) / 255.0),
+    )
+}
+
+fn linear_srgb_to_oklab(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+    let m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
+    let s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
+
+    let l_ = l.cbrt();
+    let m_ = m.cbrt();
+    let s_ = s.cbrt();
+
+    let lab_l = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+    let lab_a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
+    let lab_b = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
+
+    (lab_l, lab_a, lab_b)
+}
+
+fn oklch_to_rgb(l: f64, c: f64, h: f64) -> Rgb {
+    let h_rad = (h % 360.0 + 360.0) % 360.0 * std::f64::consts::PI / 180.0;
+    let a = c * h_rad.cos();
+    let b = c * h_rad.sin();
+    let (r_lin, g_lin, b_lin) = oklab_to_linear_srgb(l, a, b);
+    Rgb(
+        (linear_to_srgb(r_lin) * 255.0).round().clamp(0.0, 255.0) as u8,
+        (linear_to_srgb(g_lin) * 255.0).round().clamp(0.0, 255.0) as u8,
+        (linear_to_srgb(b_lin) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+fn rgb_to_oklch(rgb: Rgb) -> (f64, f64, f64) {
+    let (r_lin, g_lin, b_lin) = rgb_to_linear_srgb(rgb);
+    let (l, a, b) = linear_srgb_to_oklab(r_lin, g_lin, b_lin);
+    let c = (a * a + b * b).sqrt();
+    let mut h = b.atan2(a) * 180.0 / std::f64::consts::PI;
+    if h < 0.0 {
+        h += 360.0;
+    }
+    (l, c, h)
+}
+
+fn parse_color_and_pct(s: &str, known: &HashMap<String, Colour>) -> Option<(Colour, Option<f64>)> {
+    let s = s.trim();
+    if let Some((color_part, pct_part)) = s.rsplit_once(char::is_whitespace)
+        && pct_part.ends_with('%')
+        && let Ok(p) = pct_part.trim_end_matches('%').parse::<f64>()
+        && let Some(c) = eval_color(color_part, known)
+    {
+        return Some((c, Some(p / 100.0)));
+    }
+    eval_color(s, known).map(|c| (c, None))
+}
+
+/// Evaluate a full CSS Color 4 value or reference expression.
+pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour> {
     let v = value.trim();
+
+    // Check variable or theme reference
+    let reference = v.strip_prefix('@').or_else(|| {
+        v.strip_prefix("var(--")
+            .and_then(|var_inner| var_inner.strip_suffix(')'))
+    });
+    if let Some(name) = reference {
+        return known.get(&name.trim().replace('-', "_")).copied();
+    }
+
+    // CSS Color keywords
+    if v.eq_ignore_ascii_case("white") {
+        return Some(Colour {
+            rgb: Rgb::WHITE,
+            alpha: 1.0,
+        });
+    }
+    if v.eq_ignore_ascii_case("black") {
+        return Some(Colour {
+            rgb: Rgb::BLACK,
+            alpha: 1.0,
+        });
+    }
+    if v.eq_ignore_ascii_case("transparent") {
+        return Some(Colour {
+            rgb: Rgb::BLACK,
+            alpha: 0.0,
+        });
+    }
+
+    // Hex syntax
     if let Some(hex) = v.strip_prefix('#') {
         let full: String = match hex.len() {
             3 | 4 => hex.chars().flat_map(|c| [c, c]).collect(),
@@ -209,54 +442,292 @@ fn css_colour(value: &str) -> Option<Colour> {
         };
         return Some(Colour { rgb, alpha });
     }
-    let inner = v
+
+    // rgb() / rgba()
+    if let Some(inner) = v
         .strip_prefix("rgba(")
-        .or_else(|| v.strip_prefix("rgb("))?
-        .strip_suffix(')')?;
-    // `rgb(r, g, b, a)` or `rgb(r g b / a)`.
-    let (channels, alpha): (Vec<&str>, Option<&str>) = if inner.contains(',') {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        match parts.as_slice() {
-            [r, g, b] => (vec![*r, *g, *b], None),
-            [r, g, b, a] => (vec![*r, *g, *b], Some(*a)),
-            _ => return None,
-        }
-    } else {
-        let (c, a) = match inner.split_once('/') {
-            Some((c, a)) => (c, Some(a.trim())),
-            None => (inner, None),
+        .or_else(|| v.strip_prefix("rgb("))
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let (channels, alpha): (Vec<&str>, Option<&str>) = if inner.contains(',') {
+            let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+            match parts.as_slice() {
+                [r, g, b] => (vec![*r, *g, *b], None),
+                [r, g, b, a] => (vec![*r, *g, *b], Some(*a)),
+                _ => return None,
+            }
+        } else {
+            let (c, a) = match inner.split_once('/') {
+                Some((c, a)) => (c, Some(a.trim())),
+                None => (inner, None),
+            };
+            (c.split_whitespace().collect(), a)
         };
-        (c.split_whitespace().collect(), a)
-    };
-    let channel = |s: &str| -> Option<f64> {
-        match s.strip_suffix('%') {
-            Some(p) => p
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())
-                .map(|p| p / 100.0),
-            None => s
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())
-                .map(|n| n / 255.0),
+        let channel = |s: &str| -> Option<f64> {
+            match s.strip_suffix('%') {
+                Some(p) => p
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())
+                    .map(|p| p / 100.0),
+                None => s
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())
+                    .map(|n| n / 255.0),
+            }
+        };
+        let [r, g, b] = channels.as_slice() else {
+            return None;
+        };
+        let alpha = match alpha {
+            Some(a) => match a.strip_suffix('%') {
+                Some(p) => p.parse::<f64>().ok().filter(|n| n.is_finite())? / 100.0,
+                None => a.parse::<f64>().ok().filter(|n| n.is_finite())?,
+            }
+            .clamp(0.0, 1.0),
+            None => 1.0,
+        };
+        return Some(Colour {
+            rgb: Rgb::from_unit(channel(r)?, channel(g)?, channel(b)?)?,
+            alpha,
+        });
+    }
+
+    // hsl() / hsla()
+    if let Some(inner) = v
+        .strip_prefix("hsla(")
+        .or_else(|| v.strip_prefix("hsl("))
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let (parts, alpha_str): (Vec<&str>, Option<&str>) = if inner.contains(',') {
+            let p: Vec<&str> = inner.split(',').map(str::trim).collect();
+            match p.as_slice() {
+                [h, s, l] => (vec![*h, *s, *l], None),
+                [h, s, l, a] => (vec![*h, *s, *l], Some(*a)),
+                _ => return None,
+            }
+        } else {
+            let (c, a) = match inner.split_once('/') {
+                Some((c, a)) => (c, Some(a.trim())),
+                None => (inner, None),
+            };
+            (c.split_whitespace().collect(), a)
+        };
+        let [h_str, s_str, l_str] = parts.as_slice() else {
+            return None;
+        };
+        let h = parse_angle_deg(h_str)?;
+        let s = parse_pct_or_num(s_str, 1.0)?;
+        let l = parse_pct_or_num(l_str, 1.0)?;
+        let alpha = match alpha_str {
+            Some(a) => parse_pct_or_num(a, 1.0)?.clamp(0.0, 1.0),
+            None => 1.0,
+        };
+        return Some(Colour {
+            rgb: hsl_to_rgb(h, s, l),
+            alpha,
+        });
+    }
+
+    // oklch()
+    if let Some(inner) = v.strip_prefix("oklch(").and_then(|s| s.strip_suffix(')')) {
+        let (parts, alpha_str): (Vec<&str>, Option<&str>) = if inner.contains(',') {
+            let p: Vec<&str> = inner.split(',').map(str::trim).collect();
+            match p.as_slice() {
+                [l, c, h] => (vec![*l, *c, *h], None),
+                [l, c, h, a] => (vec![*l, *c, *h], Some(*a)),
+                _ => return None,
+            }
+        } else {
+            let (c, a) = match inner.split_once('/') {
+                Some((c, a)) => (c, Some(a.trim())),
+                None => (inner, None),
+            };
+            (c.split_whitespace().collect(), a)
+        };
+        let [l_str, c_str, h_str] = parts.as_slice() else {
+            return None;
+        };
+        let l = parse_pct_or_num(l_str, 1.0)?;
+        let c = c_str.trim().parse::<f64>().ok()?;
+        let h = parse_angle_deg(h_str)?;
+        let alpha = match alpha_str {
+            Some(a) => parse_pct_or_num(a, 1.0)?.clamp(0.0, 1.0),
+            None => 1.0,
+        };
+        return Some(Colour {
+            rgb: oklch_to_rgb(l, c, h),
+            alpha,
+        });
+    }
+
+    // alpha(color, factor)
+    if let Some(inner) = v.strip_prefix("alpha(").and_then(|s| s.strip_suffix(')')) {
+        let args = split_func_args(inner);
+        if args.len() != 2 {
+            return None;
         }
-    };
-    let [r, g, b] = channels.as_slice() else {
-        return None;
-    };
-    let alpha = match alpha {
-        Some(a) => match a.strip_suffix('%') {
-            Some(p) => p.parse::<f64>().ok().filter(|n| n.is_finite())? / 100.0,
-            None => a.parse::<f64>().ok().filter(|n| n.is_finite())?,
+        let col = eval_color(args.first()?, known)?;
+        let factor = parse_pct_or_num(args.get(1)?, 1.0)?;
+        return Some(Colour {
+            rgb: col.rgb,
+            alpha: (col.alpha * factor).clamp(0.0, 1.0),
+        });
+    }
+
+    // shade(color, factor)
+    if let Some(inner) = v.strip_prefix("shade(").and_then(|s| s.strip_suffix(')')) {
+        let args = split_func_args(inner);
+        if args.len() != 2 {
+            return None;
         }
-        .clamp(0.0, 1.0),
-        None => 1.0,
-    };
-    Some(Colour {
-        rgb: Rgb::from_unit(channel(r)?, channel(g)?, channel(b)?)?,
-        alpha,
-    })
+        let col = eval_color(args.first()?, known)?;
+        let factor = args.get(1)?.trim().parse::<f64>().ok()?;
+        let r = (f64::from(col.rgb.0) * factor).round().clamp(0.0, 255.0) as u8;
+        let g = (f64::from(col.rgb.1) * factor).round().clamp(0.0, 255.0) as u8;
+        let b = (f64::from(col.rgb.2) * factor).round().clamp(0.0, 255.0) as u8;
+        return Some(Colour {
+            rgb: Rgb(r, g, b),
+            alpha: col.alpha,
+        });
+    }
+
+    // lighter(color) -> shade(color, 1.3)
+    if let Some(inner) = v.strip_prefix("lighter(").and_then(|s| s.strip_suffix(')')) {
+        let col = eval_color(inner, known)?;
+        let r = (f64::from(col.rgb.0) * 1.3).round().clamp(0.0, 255.0) as u8;
+        let g = (f64::from(col.rgb.1) * 1.3).round().clamp(0.0, 255.0) as u8;
+        let b = (f64::from(col.rgb.2) * 1.3).round().clamp(0.0, 255.0) as u8;
+        return Some(Colour {
+            rgb: Rgb(r, g, b),
+            alpha: col.alpha,
+        });
+    }
+
+    // darker(color) -> shade(color, 0.7)
+    if let Some(inner) = v.strip_prefix("darker(").and_then(|s| s.strip_suffix(')')) {
+        let col = eval_color(inner, known)?;
+        let r = (f64::from(col.rgb.0) * 0.7).round().clamp(0.0, 255.0) as u8;
+        let g = (f64::from(col.rgb.1) * 0.7).round().clamp(0.0, 255.0) as u8;
+        let b = (f64::from(col.rgb.2) * 0.7).round().clamp(0.0, 255.0) as u8;
+        return Some(Colour {
+            rgb: Rgb(r, g, b),
+            alpha: col.alpha,
+        });
+    }
+
+    // mix(c1, c2, factor)
+    if let Some(inner) = v.strip_prefix("mix(").and_then(|s| s.strip_suffix(')')) {
+        let args = split_func_args(inner);
+        if args.len() != 3 {
+            return None;
+        }
+        let c1 = eval_color(args.first()?, known)?;
+        let c2 = eval_color(args.get(1)?, known)?;
+        let factor = parse_pct_or_num(args.get(2)?, 1.0)?.clamp(0.0, 1.0);
+
+        let r = ((1.0 - factor) * f64::from(c1.rgb.0) + factor * f64::from(c2.rgb.0))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let g = ((1.0 - factor) * f64::from(c1.rgb.1) + factor * f64::from(c2.rgb.1))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let b = ((1.0 - factor) * f64::from(c1.rgb.2) + factor * f64::from(c2.rgb.2))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let alpha = (1.0 - factor) * c1.alpha + factor * c2.alpha;
+
+        return Some(Colour {
+            rgb: Rgb(r, g, b),
+            alpha,
+        });
+    }
+
+    // color-mix(in srgb|oklab|oklch, c1 [p1%], c2 [p2%])
+    if let Some(inner) = v
+        .strip_prefix("color-mix(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let args = split_func_args(inner);
+        if args.len() != 3 {
+            return None;
+        }
+        let space = args.first()?.trim().strip_prefix("in ")?.trim();
+        let (c1, p1_opt) = parse_color_and_pct(args.get(1)?, known)?;
+        let (c2, p2_opt) = parse_color_and_pct(args.get(2)?, known)?;
+
+        let (w1, w2) = match (p1_opt, p2_opt) {
+            (Some(p1), Some(p2)) => {
+                let sum = p1 + p2;
+                if sum <= 0.0 {
+                    (0.5, 0.5)
+                } else {
+                    (p1 / sum, p2 / sum)
+                }
+            }
+            (Some(p1), None) => (p1.clamp(0.0, 1.0), (1.0 - p1).clamp(0.0, 1.0)),
+            (None, Some(p2)) => ((1.0 - p2).clamp(0.0, 1.0), p2.clamp(0.0, 1.0)),
+            (None, None) => (0.5, 0.5),
+        };
+
+        let alpha = w1 * c1.alpha + w2 * c2.alpha;
+
+        let rgb = match space {
+            "oklab" => {
+                let (r1_lin, g1_lin, b1_lin) = rgb_to_linear_srgb(c1.rgb);
+                let (l1, a1, b1) = linear_srgb_to_oklab(r1_lin, g1_lin, b1_lin);
+                let (r2_lin, g2_lin, b2_lin) = rgb_to_linear_srgb(c2.rgb);
+                let (l2, a2, b2) = linear_srgb_to_oklab(r2_lin, g2_lin, b2_lin);
+
+                let l = w1 * l1 + w2 * l2;
+                let a = w1 * a1 + w2 * a2;
+                let b = w1 * b1 + w2 * b2;
+
+                let (r_lin, g_lin, b_lin) = oklab_to_linear_srgb(l, a, b);
+                Rgb(
+                    (linear_to_srgb(r_lin) * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (linear_to_srgb(g_lin) * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (linear_to_srgb(b_lin) * 255.0).round().clamp(0.0, 255.0) as u8,
+                )
+            }
+            "oklch" => {
+                let (l1, c1_val, h1) = rgb_to_oklch(c1.rgb);
+                let (l2, c2_val, h2) = rgb_to_oklch(c2.rgb);
+
+                let l = w1 * l1 + w2 * l2;
+                let c = w1 * c1_val + w2 * c2_val;
+
+                // Shortest hue arc
+                let mut diff = (h2 - h1) % 360.0;
+                if diff > 180.0 {
+                    diff -= 360.0;
+                } else if diff < -180.0 {
+                    diff += 360.0;
+                }
+                let h = (h1 + w2 * diff + 360.0) % 360.0;
+
+                oklch_to_rgb(l, c, h)
+            }
+            _ => {
+                // srgb interpolation
+                let r = (w1 * f64::from(c1.rgb.0) + w2 * f64::from(c2.rgb.0))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let g = (w1 * f64::from(c1.rgb.1) + w2 * f64::from(c2.rgb.1))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let b = (w1 * f64::from(c1.rgb.2) + w2 * f64::from(c2.rgb.2))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                Rgb(r, g, b)
+            }
+        };
+
+        return Some(Colour { rgb, alpha });
+    }
+
+    None
 }
 
 const BACKGROUND: &[&str] = &["window_bg_color", "theme_bg_color"];
@@ -318,19 +789,47 @@ pub fn apply(base: Palette, colors: &HashMap<String, Colour>) -> Palette {
 
 /// How deep `@import`s are followed.
 const IMPORT_DEPTH: u8 = 3;
+/// Total bytes read across a `gtk.css` and all of its `@import`s (#770).
+const MAX_CSS_TOTAL: usize = 2 * 1024 * 1024;
 
 /// The text of a `gtk.css`, with the files it imports from its own folder
 /// put in place of the `@import`, as many themes keep their colours in
-/// `gtk-contained.css`. Imports of GResources, absolute paths and paths
-/// out of the folder are left out.
+/// `gtk-contained.css`. Imports of GResources, absolute paths, symlinks
+/// escaping the folder, repeated files, and oversized trees are left out.
 pub fn read_css(path: &Path) -> String {
-    read_css_at(path, IMPORT_DEPTH)
-}
-
-fn read_css_at(path: &Path, depth: u8) -> String {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(canon) = std::fs::canonicalize(path) else {
         return String::new();
     };
+    let Some(root) = canon.parent().map(Path::to_path_buf) else {
+        return String::new();
+    };
+    let mut visited = HashSet::new();
+    let mut remaining = MAX_CSS_TOTAL;
+    read_css_at(&canon, &root, IMPORT_DEPTH, &mut visited, &mut remaining)
+}
+
+fn read_css_at(
+    path: &Path,
+    root: &Path,
+    depth: u8,
+    visited: &mut HashSet<PathBuf>,
+    remaining: &mut usize,
+) -> String {
+    let Ok(canon) = std::fs::canonicalize(path) else {
+        return String::new();
+    };
+    if !canon.starts_with(root) || !visited.insert(canon.clone()) {
+        return String::new();
+    }
+    let file_limit =
+        (*remaining).min(usize::try_from(super::THEME_FILE_MAX).unwrap_or(usize::MAX)) as u64;
+    if file_limit == 0 {
+        return String::new();
+    }
+    let Some(text) = super::read_bounded(&canon, file_limit) else {
+        return String::new();
+    };
+    *remaining = remaining.saturating_sub(text.len());
     let text = strip_comments(&text);
     let mut out = String::new();
     for statement in text.split(';') {
@@ -339,9 +838,15 @@ fn read_css_at(path: &Path, depth: u8) -> String {
             .strip_prefix("@import")
             .and_then(import_target)
             .filter(|_| depth > 0)
-            .and_then(|t| path.parent().map(|d| d.join(t)));
+            .and_then(|t| canon.parent().map(|d| d.join(t)));
         match import {
-            Some(child) => out.push_str(&read_css_at(&child, depth.saturating_sub(1))),
+            Some(child) => out.push_str(&read_css_at(
+                &child,
+                root,
+                depth.saturating_sub(1),
+                visited,
+                remaining,
+            )),
             None => out.push_str(statement),
         }
         out.push(';');
@@ -374,9 +879,47 @@ pub fn user_css() -> Option<PathBuf> {
     super::host::config_dir().map(|d| d.join("gtk-4.0/gtk.css"))
 }
 
-/// The `gtk.css` of the GTK theme called `name`, GTK 4 first, in the
-/// places GTK looks.
-pub fn theme_css(name: &str, dark: bool) -> Option<PathBuf> {
+/// Theme root directories in GTK's search order: the person's own theme
+/// folders first, then each absolute entry of `XDG_DATA_DIRS` (which inside
+/// Flatpak includes `/usr/share/runtime/share` where Flathub
+/// `org.gtk.Gtk3theme.*` extensions mount, #299), with the XDG defaults
+/// `/usr/local/share/themes` and `/usr/share/themes` as fallback.
+fn theme_roots(
+    data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    xdg_data_dirs: Option<&OsStr>,
+) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        if !roots.contains(&path) {
+            roots.push(path);
+        }
+    };
+    if let Some(d) = data_home {
+        push_unique(d.join("themes"));
+    }
+    if let Some(h) = home {
+        push_unique(h.join(".themes"));
+    }
+    let mut added_xdg = false;
+    if let Some(raw) = xdg_data_dirs {
+        for dir in std::env::split_paths(raw).filter(|p| p.is_absolute()) {
+            push_unique(dir.join("themes"));
+            added_xdg = true;
+        }
+    }
+    if !added_xdg {
+        push_unique(PathBuf::from("/usr/local/share/themes"));
+    }
+    push_unique(PathBuf::from("/usr/share/themes"));
+    let nixos = PathBuf::from("/run/current-system/sw/share/themes");
+    if nixos.is_dir() {
+        push_unique(nixos);
+    }
+    roots
+}
+
+fn theme_css_in(roots: &[PathBuf], name: &str, dark: bool) -> Option<PathBuf> {
     if name.is_empty()
         || name == "."
         || name == ".."
@@ -385,14 +928,7 @@ pub fn theme_css(name: &str, dark: bool) -> Option<PathBuf> {
     {
         return None;
     }
-    let mut roots = Vec::new();
-    if let Some(d) = super::host::data_dir() {
-        roots.push(d.join("themes"));
-    }
-    if let Some(h) = dirs::home_dir() {
-        roots.push(h.join(".themes"));
-    }
-    roots.push(PathBuf::from("/usr/share/themes"));
+
     let files: &[&str] = if dark {
         &[
             "gtk-4.0/gtk-dark.css",
@@ -409,17 +945,35 @@ pub fn theme_css(name: &str, dark: bool) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// `~/.config/gtk-3.0/settings.ini`, where GTK settings tools write the
-/// theme's name.
+/// The `gtk.css` of the GTK theme called `name`, GTK 4 first, in the
+/// places GTK looks (including `XDG_DATA_DIRS/themes` for Flatpak
+/// `org.gtk.Gtk3theme.*` extensions, #299).
+pub fn theme_css(name: &str, dark: bool) -> Option<PathBuf> {
+    let roots = theme_roots(
+        super::host::data_dir(),
+        dirs::home_dir(),
+        std::env::var_os("XDG_DATA_DIRS").as_deref(),
+    );
+    theme_css_in(&roots, name, dark)
+}
+
+/// `~/.config/gtk-4.0/settings.ini` or `~/.config/gtk-3.0/settings.ini`,
+/// where GTK settings tools write the theme's name.
 pub fn settings_ini() -> Option<PathBuf> {
-    super::host::config_dir().map(|d| d.join("gtk-3.0/settings.ini"))
+    let conf = super::host::config_dir()?;
+    let gtk4 = conf.join("gtk-4.0/settings.ini");
+    if gtk4.is_file() {
+        Some(gtk4)
+    } else {
+        Some(conf.join("gtk-3.0/settings.ini"))
+    }
 }
 
 /// The GTK theme's name from [`settings_ini`], for when the portal does
 /// not say.
 pub fn settings_theme() -> Option<String> {
     let path = settings_ini()?;
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = super::read_bounded(&path, super::THEME_FILE_MAX)?;
     text.lines().find_map(|l| {
         let (k, v) = l.split_once('=')?;
         (k.trim() == "gtk-theme-name").then(|| v.trim().trim_matches('"').to_owned())
@@ -502,10 +1056,35 @@ mod tests {
         assert_eq!(rgb(&c, "window_bg_color", under), "#242424");
         assert_eq!(rgb(&c, "window_fg_color", under), "#ffffff");
         assert_eq!(rgb(&c, "card_bg_color", under), "#363636");
-        // Defined later: not known yet when referenced.
-        assert!(!c.contains_key("accent_bg_color"));
-        assert!(!c.contains_key("headerbar_bg_color"));
+        // Defined later: resolved by 2-pass forward reference resolution.
+        assert_eq!(rgb(&c, "accent_bg_color", under), "#3584e4");
+        assert_eq!(rgb(&c, "headerbar_bg_color", under), "#353535");
         assert_eq!(rgb(&c, "theme_selected_bg_color", under), "#ff00ff");
+    }
+
+    #[test]
+    fn css_color_4_engine() {
+        let css = r#"
+            @define-color test_hsl hsl(120, 100%, 50%);
+            @define-color test_hsla hsla(240, 100%, 50%, 0.5);
+            @define-color test_oklch oklch(0.6 0.2 140);
+            @define-color test_alpha alpha(#ff0000, 0.4);
+            @define-color test_shade shade(#102030, 2.0);
+            @define-color test_mix mix(#ff0000, #0000ff, 0.5);
+            @define-color test_color_mix_srgb color-mix(in srgb, #ff0000 50%, #00ff00 50%);
+            @define-color test_color_mix_oklab color-mix(in oklab, #ffffff 50%, #000000 50%);
+        "#;
+        let c = define_colors(css, false);
+        assert_eq!(c["test_hsl"].rgb.hex(), "#00ff00");
+        assert_eq!(c["test_hsla"].rgb.hex(), "#0000ff");
+        assert_eq!(c["test_hsla"].alpha, 0.5);
+        assert!(c.contains_key("test_oklch"));
+        assert_eq!(c["test_alpha"].rgb.hex(), "#ff0000");
+        assert_eq!(c["test_alpha"].alpha, 0.4);
+        assert_eq!(c["test_shade"].rgb.hex(), "#204060");
+        assert_eq!(c["test_mix"].rgb.hex(), "#800080");
+        assert!(c.contains_key("test_color_mix_srgb"));
+        assert!(c.contains_key("test_color_mix_oklab"));
     }
 
     #[test]
@@ -673,5 +1252,110 @@ mod tests {
         assert_eq!(theme_css("..", true), None);
         assert_eq!(theme_css(".", true), None);
         assert_eq!(theme_css("a\0b", true), None);
+    }
+
+    #[test]
+    fn theme_roots_include_xdg_data_dirs_and_flatpak_runtime_extensions() {
+        let roots = theme_roots(
+            Some(PathBuf::from("/home/deck/.local/share")),
+            Some(PathBuf::from("/home/deck")),
+            Some(OsStr::new(
+                "/app/share:relative/ignored:/usr/share:/usr/share/runtime/share:/usr/share",
+            )),
+        );
+        assert_eq!(
+            roots,
+            vec![
+                PathBuf::from("/home/deck/.local/share/themes"),
+                PathBuf::from("/home/deck/.themes"),
+                PathBuf::from("/app/share/themes"),
+                PathBuf::from("/usr/share/themes"),
+                PathBuf::from("/usr/share/runtime/share/themes"),
+            ]
+        );
+
+        let fallback = theme_roots(None, None, Some(OsStr::new("relative-only:")));
+        assert_eq!(
+            fallback,
+            vec![
+                PathBuf::from("/usr/local/share/themes"),
+                PathBuf::from("/usr/share/themes"),
+            ]
+        );
+    }
+
+    #[test]
+    fn flatpak_runtime_gtk3_extension_is_found_and_user_theme_wins() {
+        let base = std::env::temp_dir().join(format!("totaldrop-gtk-xdg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let user_data = base.join("user-data");
+        let runtime_share = base.join("runtime-share");
+        let ext_css = runtime_share.join("themes/adw-gtk3/gtk-3.0/gtk.css");
+        let ext_dark = runtime_share.join("themes/adw-gtk3/gtk-3.0/gtk-dark.css");
+        std::fs::create_dir_all(ext_css.parent().unwrap()).unwrap();
+        std::fs::write(&ext_css, "@define-color window_bg_color #fafafa;").unwrap();
+        std::fs::write(&ext_dark, "@define-color window_bg_color #242424;").unwrap();
+
+        let roots = theme_roots(
+            Some(user_data.clone()),
+            None,
+            Some(runtime_share.as_os_str()),
+        );
+        assert_eq!(
+            theme_css_in(&roots, "adw-gtk3", false),
+            Some(ext_css.clone())
+        );
+        assert_eq!(theme_css_in(&roots, "adw-gtk3", true), Some(ext_dark));
+
+        // A theme in the person's own data dir still takes precedence over
+        // runtime extensions.
+        let user_css = user_data.join("themes/adw-gtk3/gtk-4.0/gtk.css");
+        std::fs::create_dir_all(user_css.parent().unwrap()).unwrap();
+        std::fs::write(&user_css, "@define-color window_bg_color #111111;").unwrap();
+        assert_eq!(theme_css_in(&roots, "adw-gtk3", false), Some(user_css));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rejects_symlink_escape_diamond_expansion_and_oversized_css() {
+        let base = scratch("security");
+        let outside = base.join("outside");
+        let theme = base.join("theme");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&theme).unwrap();
+
+        // Symlink inside theme pointing outside must not be read.
+        let secret = outside.join("secret.css");
+        std::fs::write(&secret, "@define-color theme_bg_color #123456;").unwrap();
+        std::os::unix::fs::symlink(&secret, theme.join("escape.css")).unwrap();
+        std::fs::write(theme.join("gtk.css"), "@import \"escape.css\";").unwrap();
+        let colors = define_colors(&read_css(&theme.join("gtk.css")), false);
+        assert!(!colors.contains_key("theme_bg_color"));
+
+        // Repeated/diamond imports are each read at most once.
+        std::fs::write(theme.join("leaf.css"), "@define-color c1 #abcdef;").unwrap();
+        std::fs::write(
+            theme.join("mid.css"),
+            "@import \"leaf.css\"; @import \"leaf.css\"; @import \"leaf.css\";",
+        )
+        .unwrap();
+        std::fs::write(
+            theme.join("diamond.css"),
+            "@import \"mid.css\"; @import \"mid.css\"; @import \"leaf.css\";",
+        )
+        .unwrap();
+        let expanded = read_css(&theme.join("diamond.css"));
+        assert_eq!(expanded.matches("#abcdef").count(), 1);
+
+        // Single file exceeding THEME_FILE_MAX is rejected.
+        let oversized = theme.join("huge.css");
+        let big = format!(
+            "@define-color theme_bg_color #112233; /* {} */",
+            "a".repeat(usize::try_from(super::super::THEME_FILE_MAX).unwrap() + 64)
+        );
+        std::fs::write(&oversized, big).unwrap();
+        assert!(read_css(&oversized).is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

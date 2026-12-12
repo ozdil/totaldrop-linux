@@ -20,8 +20,8 @@ use tokio::task::AbortHandle;
 
 /// How long a stopped transfer may take to tell the other side and end.
 /// One still running then is dropped: its port mapping goes with it, and
-/// the release starts. Telling a silent peer can take longer (QUIC waits
-/// up to 5 s for an idle endpoint); the port matters more.
+/// the release starts. Telling a silent peer can take longer (`STOP_NOTICE`
+/// is 2 s); the port matters more.
 pub const STOPPING: Duration = Duration::from_millis(1500);
 
 /// How long dropped tasks get to unwind on the runtime's threads.
@@ -75,9 +75,10 @@ impl Tasks {
     /// Resolves once no counted task runs; at once if none does.
     pub async fn idle(&self) {
         loop {
-            // Made before the check, so an end in between is not missed:
-            // `notify_waiters` reaches a `Notified` from its creation on.
+            // Register before checking, so an end in between is not missed.
             let ended = self.idle.notified();
+            tokio::pin!(ended);
+            ended.as_mut().enable();
             if self.running.load(Ordering::Acquire) == 0 {
                 return;
             }

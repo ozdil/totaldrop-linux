@@ -3,12 +3,12 @@
 # The Rust toolchain comes from rustup: rust-toolchain.toml pins the newest
 # stable Rust, which distributions do not ship yet.
 
-%global upstream_version 0.3.0-beta.6
+%global upstream_version 0.3.0-beta.7
 %global srcname totaldrop-linux-v%{upstream_version}
 %global debug_package %{nil}
 
 Name:           totaldrop
-Version:        0.3.0~beta.6
+Version:        0.3.0~beta.7
 Release:        1%{?dist}
 Summary:        Send files straight to another device, end-to-end encrypted
 License:        GPL-3.0-or-later AND (MIT OR Apache-2.0)
@@ -18,11 +18,15 @@ Source0:        https://github.com/totaldrop-app/totaldrop/archive/refs/tags/lin
 BuildRequires:  gcc-c++
 BuildRequires:  lld
 BuildRequires:  pkgconf
+BuildRequires:  libxcb-devel
 BuildRequires:  cmake(Qt6Core)
 BuildRequires:  cmake(Qt6Gui)
 BuildRequires:  cmake(Qt6Qml)
 BuildRequires:  cmake(Qt6Quick)
 BuildRequires:  cmake(Qt6QuickControls2)
+BuildRequires:  qt6-qtbase-private-devel
+BuildRequires:  wayland-devel
+BuildRequires:  wayland-protocols-devel
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
 
@@ -57,25 +61,60 @@ This package contains the desktop app, which follows the desktop's theme
 %autosetup -n %{srcname}
 
 %build
-export QMAKE=%{_qt6_bindir}/qmake
-# No build times in the embedded Qt resources (#252, #266; validated by
-# packaging-common/check-versions.sh). %check sets it too, so its tests build
-# the same Qt resources as the package.
+# No build times in the embedded Qt resources (#252, #266; why:
+# packaging/check-versions.sh). %check sets it too, so its tests build the
+# same Qt resources as the package.
 export CXX_QT_AUTORCC_OPTIONS=--format-version:1:--no-zstd
+%if 0%{?totaldrop_cross}
+unset PKG_CONFIG_PATH
+export QMAKE=/usr/local/bin/cross-qmake6
+export PKG_CONFIG=/usr/local/bin/cross-pkg-config
+export PKG_CONFIG_ALLOW_CROSS=1
+case "%{_target_cpu}" in
+  ppc64le)
+    rust_target=powerpc64le-unknown-linux-gnu
+    export CC_powerpc64le_unknown_linux_gnu=/usr/local/bin/cross-clang
+    export CXX_powerpc64le_unknown_linux_gnu=/usr/local/bin/cross-clang++
+    export AR_powerpc64le_unknown_linux_gnu=/usr/local/bin/cross-ar
+    export CARGO_TARGET_POWERPC64LE_UNKNOWN_LINUX_GNU_LINKER=/usr/local/bin/cross-clang++ ;;
+  s390x)
+    rust_target=s390x-unknown-linux-gnu
+    export CC_s390x_unknown_linux_gnu=/usr/local/bin/cross-clang
+    export CXX_s390x_unknown_linux_gnu=/usr/local/bin/cross-clang++
+    export AR_s390x_unknown_linux_gnu=/usr/local/bin/cross-ar
+    export CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=/usr/local/bin/cross-clang++ ;;
+  *)
+    echo "unsupported cross RPM architecture: %{_target_cpu}" >&2
+    exit 1 ;;
+esac
+cargo build --release --locked --target "$rust_target" -p totaldrop-linux -p totaldrop-cli
+%else
+export QMAKE=%{_qt6_bindir}/qmake
 cargo build --release --locked -p totaldrop-linux -p totaldrop-cli
+%endif
 
 %install
-rel=target/release
-for d in target/x86_64-unknown-linux-gnu/release target/aarch64-unknown-linux-gnu/release target/riscv64gc-unknown-linux-gnu/release target/release; do
-  if [ -x "$d/totaldrop-desktop" ]; then rel="$d"; break; fi
-done
-packaging-common/linux/install.sh %{buildroot} %{_prefix} "$rel"
+%if 0%{?totaldrop_cross}
+case "%{_target_cpu}" in
+  ppc64le) rust_target=powerpc64le-unknown-linux-gnu ;;
+  s390x)   rust_target=s390x-unknown-linux-gnu ;;
+  *)
+    echo "unsupported cross RPM architecture: %{_target_cpu}" >&2
+    exit 1 ;;
+esac
+packaging/linux/install.sh %{buildroot} %{_prefix} "target/$rust_target/release"
+%else
+packaging/linux/install.sh %{buildroot} %{_prefix} target/release
+%endif
 
 %check
 export CXX_QT_AUTORCC_OPTIONS=--format-version:1:--no-zstd
 desktop-file-validate %{buildroot}%{_datadir}/applications/app.totaldrop.TotalDrop.desktop
 appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/app.totaldrop.TotalDrop.metainfo.xml
+%if !0%{?totaldrop_cross}
+export QMAKE=%{_qt6_bindir}/qmake
 cargo test --release --locked -p totaldrop-linux -p totaldrop-proto
+%endif
 
 %files
 %license LICENSES/GPL-3.0-or-later.txt LICENSES/MIT.txt LICENSES/Apache-2.0.txt LICENSING.md
@@ -99,6 +138,35 @@ cargo test --release --locked -p totaldrop-linux -p totaldrop-proto
 %{_datadir}/nautilus-python/extensions/totaldrop_nautilus.py
 
 %changelog
+* Sat Nov 28 2026 TotalDrop <hello@totaldrop.app> - 0.3.0~beta.7-1
+- Build the RPM package on Fedora 44 (supports Fedora 44 and newer;
+  Fedora 43 reaches end of life on 1 December 2026).
+- Direct IPv6 transfers alongside IPv4 when both devices have IPv6,
+  without exposing hardware-derived IPv6 addresses.
+- Temporary router port mapping (PCP, NAT-PMP, and UPnP) during
+  transfers; Privacy mode asks the router nothing. Stale TotalDrop UPnP
+  rules are cleaned up and mapped ports close promptly on stop or exit.
+- Prevent idle suspend while a transfer is running (via systemd-logind);
+  the screen may still dim and lock.
+- Faster local transfers (socket buffers up to 4 MiB), faster recovery
+  when a direct path returns, free disk-space check before accepting,
+  background folder creation, and quicker stop and window-close cleanup.
+- Clearer rate-limit feedback: when the rendezvous server refuses a
+  connection due to too many requests, TotalDrop asks to wait a moment
+  and try again instead of reporting an unreachable server.
+- Safer receive cleanup: receiving into a symbolic link stays in the
+  folder it pointed to when the transfer began, stopping blocks new file
+  placements while letting in-flight saves finish, and destination checks
+  fail if their test file cannot be removed.
+- Accessibility and desktop fixes: Orca announces each transfer step,
+  Enter and Return open focused cards under KDE Plasma, "Open folder"
+  handles "#", "?" and "%" and uses an absolute default folder,
+  launching a second Linux package brings the open window forward with a
+  notification, and Settings reflects Cloudflare's request-sample
+  retention.
+- Security: refuse to dial broadcast or multicast peer addresses, and
+  update the url crate to 2.5.9 (RUSTSEC-2026-0592).
+
 * Sat Nov 07 2026 TotalDrop <hello@totaldrop.app> - 0.3.0~beta.6-1
 - Send a text instead of files, from the app ("Send text", "Send
   clipboard") or the command line; a text that arrives is shown, not
