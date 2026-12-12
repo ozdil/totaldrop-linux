@@ -185,6 +185,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let protocols_dir = wayland_protocols_dir()?;
     let scanner = wayland_scanner_program();
     let wayland_libs = pkg_config_libs("wayland-client")?;
+    let mut extra_include_dirs = pkg_config_flags("wayland-client", "--cflags-only-I", "-I")?;
     let qpa_dir = qt6_qpa_include_dir()?;
 
     let foreign_xml = protocols_dir
@@ -254,32 +255,33 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     #[cfg(target_os = "linux")]
     let xcb_lib_dirs: Vec<String> = {
-        let dirs = match pkg_config_xcb("--cflags-only-I", "-I") {
-            Ok(dirs) => dirs,
+        match pkg_config_flags("xcb", "--cflags-only-I", "-I") {
+            Ok(dirs) => extra_include_dirs.extend(dirs),
             Err(msg) => {
-                println!("cargo::error={msg}");
+                println!("cargo::error=libxcb development files missing ({msg})");
                 std::process::exit(1);
             }
-        };
-        if !dirs.is_empty() {
-            // SAFETY: only adds `libxcb` include directories from `pkg-config`
-            // without altering CXX-Qt's own compiler flags or sources.
-            builder = unsafe {
-                builder.cc_builder(|cc| {
-                    for dir in &dirs {
-                        cc.include(dir);
-                    }
-                })
-            };
         }
-        match pkg_config_xcb("--libs-only-L", "-L") {
+        match pkg_config_flags("xcb", "--libs-only-L", "-L") {
             Ok(dirs) => dirs,
             Err(msg) => {
-                println!("cargo::error={msg}");
+                println!("cargo::error=libxcb development files missing ({msg})");
                 std::process::exit(1);
             }
         }
     };
+
+    if !extra_include_dirs.is_empty() {
+        // SAFETY: only adds `wayland-client` and `libxcb` include directories
+        // from `pkg-config` without altering CXX-Qt's own compiler flags or sources.
+        builder = unsafe {
+            builder.cc_builder(|cc| {
+                for dir in &extra_include_dirs {
+                    cc.include(dir);
+                }
+            })
+        };
+    }
 
     builder.build();
 
@@ -306,23 +308,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn pkg_config_xcb(arg: &str, prefix: &str) -> Result<Vec<String>, String> {
+fn pkg_config_flags(pkg: &str, arg: &str, prefix: &str) -> Result<Vec<String>, Box<dyn Error>> {
     let out = Command::new(pkg_config_program())
-        .args([arg, "xcb"])
+        .args([arg, pkg])
         .output()
-        .map_err(|e| format!("libxcb development files missing (could not run pkg-config: {e})"))?;
+        .map_err(|e| format!("could not run pkg-config {arg} {pkg}: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
-            "libxcb development files missing (pkg-config {arg} xcb failed: {})",
-            stderr.trim()
-        ));
+        return Err(format!("pkg-config {arg} {pkg} failed: {}", stderr.trim()).into());
     }
     let text = std::str::from_utf8(&out.stdout)
-        .map_err(|e| format!("pkg-config {arg} xcb output was not UTF-8: {e}"))?;
+        .map_err(|e| format!("pkg-config {arg} {pkg} output was not UTF-8: {e}"))?;
     Ok(text
         .split_whitespace()
-        .filter_map(|flag| flag.strip_prefix(prefix).map(str::to_owned))
+        .filter_map(|flag| {
+            flag.strip_prefix(prefix)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
         .collect())
 }

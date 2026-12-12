@@ -3,7 +3,6 @@ Section: net
 Priority: optional
 Maintainer: TotalDrop <hello@totaldrop.app>
 Build-Depends: debhelper-compat (= 13),
-               g++,
                libwayland-bin,
                libwayland-dev,
                lld:native,
