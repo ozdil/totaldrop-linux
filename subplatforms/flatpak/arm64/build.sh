@@ -37,9 +37,10 @@ if [ "${1:-}" = "--package-staged" ]; then
   fi
 
   if [ -n "$ENGINE" ]; then
-    fp_image="ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11"
-    $ENGINE run --rm -v "$REPO_ROOT:/workspace" -w /workspace "$fp_image" \
-      sh -c "flatpak-builder --force-clean --repo='$stage_root/repo' '$stage_root/build' '$DELEGATE' && flatpak build-bundle '$stage_root/repo' '$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-arm64.flatpak' app.totaldrop.TotalDrop"
+    OUT_DIR_ABS=$(CDPATH= cd -- "$OUT_DIR" && pwd)
+    fp_image="ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11@sha256:176cabd582921c60bcfe1362f870017000f2556162b66bf33ddc1071c4693a85"
+    $ENGINE run --rm -v "$REPO_ROOT:/workspace:ro" -v "$OUT_DIR_ABS:/out" -w /tmp "$fp_image" \
+      sh -eu -c 'flatpak-builder --force-clean --state-dir=/tmp/fp-state --repo=/tmp/fp-repo /tmp/fp-build /workspace/target-arm64/flatpak/app.totaldrop.TotalDrop.aarch64.yml && flatpak build-bundle /tmp/fp-repo /out/app.totaldrop.TotalDrop-0.3.0-beta.7-arm64.flatpak app.totaldrop.TotalDrop'
     (cd "$OUT_DIR" && sha256sum "app.totaldrop.TotalDrop-0.3.0-beta.7-arm64.flatpak" >SHA256SUMS)
     echo "packaged linux-flatpak-arm64 -> $OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-arm64.flatpak"
     exit 0
@@ -69,9 +70,10 @@ elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
 fi
 
 if [ -n "$ENGINE" ]; then
-  fp_image="ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11"
-  $ENGINE run --rm -v "$REPO_ROOT:/workspace" -w /workspace "$fp_image" \
-    sh -c "flatpak-builder --force-clean --repo='$OUT_DIR/repo' '$OUT_DIR/build' '$DELEGATE' && flatpak build-bundle '$OUT_DIR/repo' '$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-arm64.flatpak' app.totaldrop.TotalDrop"
+  OUT_DIR_ABS=$(CDPATH= cd -- "$OUT_DIR" && pwd)
+  fp_image="ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11@sha256:176cabd582921c60bcfe1362f870017000f2556162b66bf33ddc1071c4693a85"
+  $ENGINE run --rm -v "$REPO_ROOT:/workspace:ro" -v "$OUT_DIR_ABS:/out" -w /tmp "$fp_image" \
+    sh -eu -c 'flatpak-builder --force-clean --state-dir=/tmp/fp-state --repo=/tmp/fp-repo /tmp/fp-build /workspace/target-arm64/flatpak/app.totaldrop.TotalDrop.aarch64.yml && flatpak build-bundle /tmp/fp-repo /out/app.totaldrop.TotalDrop-0.3.0-beta.7-arm64.flatpak app.totaldrop.TotalDrop'
 elif command -v flatpak-builder >/dev/null 2>&1; then
   flatpak-builder --force-clean --repo="$OUT_DIR/repo" "$OUT_DIR/build" "$DELEGATE"
   flatpak build-bundle "$OUT_DIR/repo" "$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-arm64.flatpak" app.totaldrop.TotalDrop

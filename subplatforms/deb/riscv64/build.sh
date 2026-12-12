@@ -31,7 +31,7 @@ if [ "${1:-}" = "--package-staged" ]; then
   # If docker daemon is running, use authentic container packager
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     "$REPO_ROOT/packaging-common/build.sh" deb "riscv64"
-    cp "$REPO_ROOT/dist/packages/"*."riscv64".deb "$OUT_DIR/totaldrop_0.3.0-beta.7_riscv64.deb" 2>/dev/null || \
+    cp "$REPO_ROOT/dist/packages/"*_"riscv64".deb "$OUT_DIR/totaldrop_0.3.0-beta.7_riscv64.deb" 2>/dev/null || \
       cp "$REPO_ROOT/dist/packages/"*.deb "$OUT_DIR/totaldrop_0.3.0-beta.7_riscv64.deb"
     (cd "$OUT_DIR" && sha256sum "totaldrop_0.3.0-beta.7_riscv64.deb" >SHA256SUMS)
     echo "packaged linux-deb-riscv64 -> $OUT_DIR/totaldrop_0.3.0-beta.7_riscv64.deb"

@@ -16,7 +16,7 @@ failed=0
 base="$tmp/base copy"
 mkdir -p "$base"
 (cd "$root" && tar -cf - ui-qt6-wayland/Cargo.toml rust-toolchain.toml .github \
-  packaging-common target-x86_64 target-arm64 target-riscv64) |
+  packaging-common target-x86_64 target-arm64 target-riscv64 subplatforms) |
   (cd "$base" && tar -xf -)
 
 edit() {
@@ -45,20 +45,38 @@ expect pass "the repository as it is"
 # Version agreement across packaging-common and target-{x86_64,arm64}.
 expect fail "x86_64 PKGBUILD version drift" "mismatch: target-x86_64/arch/PKGBUILD" \
   "edit target-x86_64/arch/PKGBUILD 's|^_ver=.*|_ver=0.9.9-beta.1|'"
+expect fail "subplatform riscv64 PKGBUILD version drift" "mismatch: subplatforms/arch/riscv64/PKGBUILD" \
+  "edit subplatforms/arch/riscv64/PKGBUILD 's|^_ver=.*|_ver=0.9.9-beta.1|'"
 expect fail "arm64 PKGBUILD wrong arch" "target-arm64/arch/PKGBUILD (arch)" \
   "edit target-arm64/arch/PKGBUILD \"s|^arch=('aarch64')|arch=('x86_64')|\""
+expect fail "Alpine APKBUILD pkgver drift" "packaging-common/alpine/APKBUILD (pkgver)" \
+  "edit packaging-common/alpine/APKBUILD 's|^pkgver=.*|pkgver=0.3.0_beta6|'"
+expect fail "openSUSE spec Version drift" "packaging-common/rpm/totaldrop-opensuse.spec (Version)" \
+  "edit packaging-common/rpm/totaldrop-opensuse.spec 's|^Version:.*|Version:        0.3.0~beta.6|'"
+expect fail "Snapcraft version drift" "packaging-common/snap/snapcraft.yaml (version)" \
+  "edit packaging-common/snap/snapcraft.yaml 's|^version:.*|version: \"0.3.0-beta.6\"|'"
 expect fail "riscv64 cargo-config wrong triple" "target-riscv64/cargo-config.toml (target)" \
   "edit target-riscv64/cargo-config.toml 's|riscv64gc-unknown-linux-gnu|x86_64-unknown-linux-gnu|'"
 
-# Rust toolchain and rustup-init pins.
+# Rust toolchain, container digest, and rustup-init pins.
 expect fail "Rust version drift in ci.yml" ".github/workflows/ci.yml (Rust)" \
   "edit .github/workflows/ci.yml 's|1.99.1|1.98.0|'"
 expect fail "Rust version drift in arm64 deb Dockerfile" "target-arm64/deb/Dockerfile (Rust)" \
   "edit target-arm64/deb/Dockerfile 's|1.99.1|1.98.0|'"
+expect fail "Rust version drift in opensuse-cross Dockerfile" "packaging-common/containers/opensuse-cross.Dockerfile (Rust)" \
+  "edit packaging-common/containers/opensuse-cross.Dockerfile 's|1.99.1|1.98.0|'"
+expect fail "Rust version drift in subplatform x86_64 PKGBUILD" "subplatforms/arch/x86_64/PKGBUILD (Rust)" \
+  "edit subplatforms/arch/x86_64/PKGBUILD 's|1.99.1|1.98.0|g'"
 expect fail "Rust version drift in x86_64 Flatpak" "target-x86_64/flatpak/app.totaldrop.TotalDrop.x86_64.yml (Rust)" \
   "edit target-x86_64/flatpak/app.totaldrop.TotalDrop.x86_64.yml 's|rust-1.99.1-|rust-1.98.0-|'"
+expect fail "Snapcraft Rust sha256 drift" "packaging-common/snap/snapcraft.yaml (Rust x86_64 sha256)" \
+  "edit packaging-common/snap/snapcraft.yaml 's|231fcae47ee950621374725b5fc3b5441d2fbda2955ac45dd7dc816d8876cfe7|0000000000000000000000000000000000000000000000000000000000000000|'"
 expect fail "RUSTUP_VERSION drift in x86_64 rpm Dockerfile" "target-x86_64/rpm/Dockerfile (RUSTUP_* ARGs)" \
   "edit target-x86_64/rpm/Dockerfile 's|RUSTUP_VERSION=1.29.3|RUSTUP_VERSION=1.28.0|'"
+expect fail "Debian base digest drift in target-x86_64/deb/Dockerfile" "target-x86_64/deb/Dockerfile (base)" \
+  "edit target-x86_64/deb/Dockerfile 's|@sha256:[0-9a-f]*|@sha256:0000000000000000000000000000000000000000000000000000000000000000|'"
+expect fail "Flatpak container unpinned in subplatforms/flatpak/x86_64/build.sh" "subplatforms/flatpak/x86_64/build.sh (fp_image)" \
+  "edit subplatforms/flatpak/x86_64/build.sh 's|@sha256:[0-9a-f]*||g'"
 
 # Deterministic Qt resource options (#266).
 deb=packaging-common/debian/rules
@@ -112,8 +130,12 @@ expect fail "the x86_64 PKGBUILD with another license" "$arch_x64 (license)" \
   "edit $arch_x64 \"s|'MIT OR Apache-2.0'|'MIT'|\""
 expect pass "a license added everywhere" \
   "edit $spec 's|^License:.*|& AND OFL-1.1|'
+   edit packaging-common/rpm/totaldrop-opensuse.spec 's|^License:.*|& AND OFL-1.1|'
    edit $meta 's|</project_license>| AND OFL-1.1&|'
-   for p in $arch $arch_x64 target-arm64/arch/PKGBUILD; do
+   edit packaging-common/alpine/APKBUILD 's|^license=\"\(.*\)\"|license=\"\1 AND OFL-1.1\"|'
+   edit packaging-common/snap/snapcraft.yaml 's|^license:.*|& AND OFL-1.1|'
+   for p in $arch $arch_x64 target-arm64/arch/PKGBUILD \
+     subplatforms/arch/x86_64/PKGBUILD subplatforms/arch/arm64/PKGBUILD subplatforms/arch/riscv64/PKGBUILD; do
      edit \"\$p\" \"s|'MIT OR Apache-2.0')|'MIT OR Apache-2.0' 'OFL-1.1')|\"
    done"
 

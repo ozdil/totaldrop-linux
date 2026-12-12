@@ -5,7 +5,7 @@
 #
 # Snapcraft resolves project files at the repository root (`snap/snapcraft.yaml`),
 # so local and CI builds stage this file before packing:
-#   mkdir -p snap && cp packaging/snap/snapcraft.yaml snap/snapcraft.yaml
+#   mkdir -p snap && cp packaging-common/snap/snapcraft.yaml snap/snapcraft.yaml
 #   snapcraft pack
 #
 # arm64 is intentionally omitted until KDE publishes `kde-qt6-core24-sdk`
@@ -31,9 +31,9 @@ plugs:
     interface: personal-files
     write:
       - $HOME/Downloads/TotalDrop
-  # Read-only host desktop theme configuration so Plasma, Hyprland, Omarchy,
-  # and GTK light/dark/accent rules work inside strict confinement via
-  # $SNAP_REAL_HOME (matches packaging/flatpak/app.totaldrop.TotalDrop.yml).
+  # Read-only host desktop theme configuration so Plasma, Hyprland, Niri,
+  # Omarchy, COSMIC, and GTK light/dark/accent rules work inside strict
+  # confinement via $SNAP_REAL_HOME (matches packaging-common/flatpak/app.totaldrop.TotalDrop.yml).
   host-theme-config:
     interface: personal-files
     read:
@@ -41,7 +41,10 @@ plugs:
       - $HOME/.config/gtk-3.0
       - $HOME/.config/gtk-4.0
       - $HOME/.config/hypr
+      - $HOME/.config/niri
+      - $HOME/.config/omarchy
       - $HOME/.config/cosmic
+      - $HOME/.local/share/omarchy
       - $HOME/.local/share/themes
       - $HOME/.local/state/omarchy
 
@@ -123,28 +126,27 @@ parts:
     parse-info:
       - usr/share/metainfo/app.totaldrop.TotalDrop.metainfo.xml
     # Copy only the workspace paths needed to build totaldrop-linux and
-    # totaldrop-cli so gitignored Android signing settings (app/android,
-    # CLAUDE.md) and local build trees (.git, target, dist, site) are
-    # never copied into LXD part storage.
+    # totaldrop-cli from totaldrop-linux's layout (`ui-qt6-wayland`,
+    # `packaging-common/linux`) so local build trees (.git, target, dist)
+    # are never copied into LXD part storage.
     override-pull: |
       set -eu
-      rm -rf Cargo.toml Cargo.lock crates l10n linux LICENSES LICENSING.md server app packaging
+      rm -rf Cargo.toml Cargo.lock crates l10n ui-qt6-wayland LICENSES LICENSING.md server packaging-common
       cp -a \
         "$CRAFT_PROJECT_DIR/Cargo.toml" \
         "$CRAFT_PROJECT_DIR/Cargo.lock" \
         "$CRAFT_PROJECT_DIR/crates" \
         "$CRAFT_PROJECT_DIR/l10n" \
-        "$CRAFT_PROJECT_DIR/linux" \
+        "$CRAFT_PROJECT_DIR/ui-qt6-wayland" \
         "$CRAFT_PROJECT_DIR/LICENSES" \
         "$CRAFT_PROJECT_DIR/LICENSING.md" \
         .
-      mkdir -p server app packaging
+      mkdir -p server packaging-common
       cp -a \
         "$CRAFT_PROJECT_DIR/server/totaldrop-rendezvous" \
         "$CRAFT_PROJECT_DIR/server/totaldrop-relay" \
         server/
-      cp -a "$CRAFT_PROJECT_DIR/app/rust" app/
-      cp -a "$CRAFT_PROJECT_DIR/packaging/linux" packaging/
+      cp -a "$CRAFT_PROJECT_DIR/packaging-common/linux" packaging-common/
     build-packages:
       - build-essential
       - libwayland-bin
@@ -211,7 +213,7 @@ parts:
       esac
 
       cargo build --release --locked -p totaldrop-linux -p totaldrop-cli
-      sh packaging/linux/install.sh "$CRAFT_PART_INSTALL" /usr target/release
+      sh packaging-common/linux/install.sh "$CRAFT_PART_INSTALL" /usr target/release
       install -Dm644 -t "$CRAFT_PART_INSTALL/usr/share/licenses/totaldrop" \
         LICENSES/GPL-3.0-or-later.txt \
         LICENSES/MIT.txt \

@@ -15,6 +15,7 @@ url="https://totaldrop.app"
 arch="x86_64 aarch64 armv7 ppc64le riscv64 loongarch64"
 license="GPL-3.0-or-later AND (MIT OR Apache-2.0)"
 depends="
+	font-dejavu
 	hicolor-icon-theme
 	qt6-qtbase
 	qt6-qtdeclarative

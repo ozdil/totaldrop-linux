@@ -12,6 +12,7 @@ inherit cargo desktop xdg
 DESCRIPTION="Send files straight to another device, end-to-end encrypted"
 HOMEPAGE="https://totaldrop.app"
 SRC_URI="https://github.com/totaldrop-app/totaldrop/archive/refs/tags/linux-v0.3.0-beta.7.tar.gz -> ${P}.tar.gz"
+S="${WORKDIR}/totaldrop-linux-v0.3.0-beta.7"
 
 LICENSE="GPL-3.0-or-later MIT Apache-2.0"
 SLOT="0"
@@ -41,6 +42,6 @@ src_compile() {
 }
 
 src_install() {
-	sh packaging/linux/install.sh "${ED}" /usr target/release || die
+	sh packaging/linux/install.sh "${ED}" /usr "$(cargo_target_dir)" || die
 	dodoc README.md
 }

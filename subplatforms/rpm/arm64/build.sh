@@ -41,7 +41,8 @@ if [ "${1:-}" = "--package-staged" ]; then
       *.sh) sh "$DELEGATE" ;;
       *) "$REPO_ROOT/packaging-common/build.sh" rpm "aarch64" ;;
     esac
-    cp "$REPO_ROOT/dist/packages/"*."aarch64".rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm" 2>/dev/null || \
+    cp "$REPO_ROOT/dist/packages/arm64/"*."aarch64".rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm" 2>/dev/null || \
+      cp "$REPO_ROOT/dist/packages/"*."aarch64".rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm" 2>/dev/null || \
       cp "$REPO_ROOT/dist/packages/"*.rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"
     (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7.aarch64.rpm" >SHA256SUMS)
     echo "packaged linux-rpm-arm64 -> $OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"

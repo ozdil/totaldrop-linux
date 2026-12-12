@@ -99,7 +99,8 @@ fn percent_decode_bytes(s: &str) -> Vec<u8> {
 }
 
 /// Decode `%XX` escapes of a file URL path.
-pub fn percent_decode(s: &str) -> String {
+#[cfg(test)]
+fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&percent_decode_bytes(s)).into_owned()
 }
 

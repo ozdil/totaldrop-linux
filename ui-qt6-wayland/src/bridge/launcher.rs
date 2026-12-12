@@ -292,7 +292,8 @@ impl qobject::Launcher {
 
 impl cxx_qt::Initialize for qobject::Launcher {
     fn initialize(mut self: Pin<&mut Self>) {
-        let cmd = shortcuts::command_for(instance::Package::current());
+        let cmd =
+            shortcuts::command_for(instance::Package::current(), crate::theme::host::is_snap());
         self.as_mut().set_shortcut_command(QString::from(cmd));
 
         let thread = self.qt_thread();

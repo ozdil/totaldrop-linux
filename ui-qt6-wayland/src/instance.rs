@@ -167,7 +167,7 @@ impl Request {
             })
             .take(MAX_ARGS)
             .filter_map(|u| {
-                if u.starts_with("file:") {
+                if is_file_uri(u) {
                     local_path(u)
                 } else {
                     Some(u.clone())
@@ -199,7 +199,7 @@ fn item(a: &OsStr, cwd: &Path) -> Option<String> {
         // A file in this folder, even one called `a:b.txt`.
         (Some(p), _) if !path.is_absolute() => Some(p.to_string_lossy().into_owned()),
         // The desktop entry's `%U` hands files over as `file://` URLs.
-        (_, Some(s)) if s.starts_with("file:") => local_path(s),
+        (_, Some(s)) if is_file_uri(s) => local_path(s),
         // A link (`totaldrop:…`, `https://…`) stays as it is.
         (_, Some(s)) if has_scheme(s) => Some(s.to_owned()),
         (Some(p), _) => Some(p.to_string_lossy().into_owned()),
@@ -211,13 +211,17 @@ fn item(a: &OsStr, cwd: &Path) -> Option<String> {
     }
 }
 
+/// Case-insensitive `file:` URI prefix check (RFC 3986 scheme names are ASCII case-insensitive).
+fn is_file_uri(url: &str) -> bool {
+    url.get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"))
+}
+
 /// The path of a local `file://` URL (an empty host or `localhost`). One
-/// with another host, or without `//`, names nothing here.
+/// with another host, NUL bytes (`%00`), invalid UTF-8, or without `//` names
+/// nothing here.
 fn local_path(url: &str) -> Option<String> {
-    let rest = url.strip_prefix("file://")?;
-    let path = rest.strip_prefix("localhost").unwrap_or(rest);
-    path.starts_with('/')
-        .then(|| crate::desktop::percent_decode(path))
+    crate::desktop::local_file_url_to_path(url).and_then(|p| p.into_os_string().into_string().ok())
 }
 
 /// `scheme:` as RFC 3986 spells it: a letter, then letters, digits, `+`,
@@ -1274,6 +1278,26 @@ mod tests {
             Request::from_open(&[], Some("settings")).screen.as_deref(),
             Some("settings")
         );
+        // Case-insensitive FILE: scheme, localhost, query/fragment, and NUL byte rejection.
+        let strict = Request::from_open(
+            &[
+                "FILE://LOCALHOST/tmp/good.txt?ignored#frag".into(),
+                "FILE://evil.example/etc/passwd".into(),
+                "file:///tmp/bad%00name.txt".into(),
+                "file:///tmp/bad\0name.txt".into(),
+            ],
+            None,
+        );
+        assert_eq!(strict.items, ["/tmp/good.txt"]);
+        let cli_strict = req(
+            &[
+                "FILE://evil.example/etc/passwd",
+                "file:///tmp/bad%00name.txt",
+                "FILE:///tmp/ok%20file.txt",
+            ],
+            Path::new("/"),
+        );
+        assert_eq!(cli_strict.items, ["/tmp/ok file.txt"]);
     }
 
     #[test]

@@ -107,4 +107,56 @@ for df in appimage arch debian fedora; do
 done
 grep -F -- '-e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e SOURCE_DATE_EPOCH' "$here/build.sh" >/dev/null
 
+# 7. openSUSE native privilege drop validates numeric TD_UID/TD_GID and drops
+#    bounding/inheritable capabilities with --no-new-privs --inh-caps=-all,
+#    and cross-arch Docker builds tag images per target architecture.
+grep -F -- 'invalid TD_UID' "$here/build.sh" >/dev/null
+grep -F -- 'invalid TD_GID' "$here/build.sh" >/dev/null
+grep -F -- 'setpriv --reuid="$TD_UID" --regid="$TD_GID" --clear-groups --no-new-privs --inh-caps=-all' "$here/build.sh" >/dev/null
+grep -F -- 'image="totaldrop-build-deb-$deb_arch"' "$here/build.sh" >/dev/null
+grep -F -- 'image="totaldrop-build-$format-$rpm_arch"' "$here/build.sh" >/dev/null
+grep -F -- 'image="totaldrop-build-appimage-$target_arch"' "$here/build.sh" >/dev/null
+grep -F -- 'image="totaldrop-build-deb-$target"' "$here/smoke-package.sh" >/dev/null
+grep -F -- 'image="totaldrop-build-rpm-$target"' "$here/smoke-package.sh" >/dev/null
+grep -F -- 'image="totaldrop-build-opensuse-$target"' "$here/smoke-package.sh" >/dev/null
+grep -F -- 'image="totaldrop-build-appimage-$target"' "$here/smoke-package.sh" >/dev/null
+grep -F -- 'resolve_image totaldrop-build-deb-riscv64 totaldrop-build-deb' "$here/check-package-contents.sh" >/dev/null
+grep -F -- 'resolve_image totaldrop-build-opensuse-riscv64 totaldrop-build-opensuse' "$here/check-package-contents.sh" >/dev/null
+
+# 8. Per-arch target wrappers never leave /opt/rustup or /opt/cargo
+#    world-writable, enforce lintian errors, and keep Flatpak finish-args
+#    aligned with the portal-only / no-socket-mount sandbox policy.
+repo_root=$(cd "$here/.." && pwd)
+for df in \
+  "$repo_root/target-x86_64/deb/Dockerfile" \
+  "$repo_root/target-arm64/deb/Dockerfile" \
+  "$repo_root/target-x86_64/rpm/Dockerfile" \
+  "$repo_root/target-arm64/rpm/Dockerfile"; do
+  ! grep -F -- 'a+rwX' "$df" >/dev/null
+  grep -F -- 'a+rX,go-w /opt/rustup /opt/cargo' "$df" >/dev/null
+  grep -F -- 'ENV CARGO_HOME=/tmp/cargo' "$df" >/dev/null
+done
+for sh_deb in \
+  "$repo_root/target-x86_64/deb/build-amd64.sh" \
+  "$repo_root/target-arm64/deb/build-arm64.sh"; do
+  grep -F -- 'CARGO_HOME=/tmp/cargo' "$sh_deb" >/dev/null
+  grep -F -- 'lintian --no-tag-display-limit --fail-on error' "$sh_deb" >/dev/null
+  ! grep -E 'lintian.*\|\|[[:space:]]*true' "$sh_deb" >/dev/null
+done
+for sh_rpm in \
+  "$repo_root/target-x86_64/rpm/build-x86_64.sh" \
+  "$repo_root/target-arm64/rpm/build-aarch64.sh"; do
+  grep -F -- 'CARGO_HOME=/tmp/cargo' "$sh_rpm" >/dev/null
+done
+for fp_yml in \
+  "$repo_root/target-x86_64/flatpak/app.totaldrop.TotalDrop.x86_64.yml" \
+  "$repo_root/target-arm64/flatpak/app.totaldrop.TotalDrop.aarch64.yml"; do
+  ! grep -F -- '--talk-name=org.freedesktop.Notifications' "$fp_yml" >/dev/null
+  ! grep -F -- '--filesystem=xdg-config/kdeglobals:ro' "$fp_yml" >/dev/null
+  ! grep -F -- '--filesystem=xdg-run/hypr:ro' "$fp_yml" >/dev/null
+  grep -F -- '--filesystem=xdg-config/hypr:ro' "$fp_yml" >/dev/null
+  grep -F -- '--filesystem=xdg-config/niri:ro' "$fp_yml" >/dev/null
+  grep -F -- '--filesystem=xdg-config/cosmic:ro' "$fp_yml" >/dev/null
+done
+
 echo "packaging hardening checks passed"

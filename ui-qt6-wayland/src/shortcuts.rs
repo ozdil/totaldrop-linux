@@ -73,10 +73,11 @@ const RECONNECT_FALLBACK_ATTEMPTS: usize = 3;
 
 /// Command to bind in a desktop or window manager when the `GlobalShortcuts`
 /// portal is unavailable (#54).
-pub fn command_for(package: Package) -> &'static str {
-    match package {
-        Package::System => "totaldrop-desktop --screen=clipboard",
-        Package::Flatpak => "flatpak run app.totaldrop.TotalDrop --screen=clipboard",
+pub fn command_for(package: Package, snap: bool) -> &'static str {
+    match (package, snap) {
+        (Package::Flatpak, _) => "flatpak run app.totaldrop.TotalDrop --screen=clipboard",
+        (Package::System, true) => "snap run totaldrop --screen=clipboard",
+        (Package::System, false) => "totaldrop-desktop --screen=clipboard",
     }
 }
 
@@ -277,12 +278,10 @@ impl Handle {
     }
 }
 
-fn desktop_mentions_hyprland(xdg_current_desktop: Option<&std::ffi::OsStr>) -> bool {
-    xdg_current_desktop.is_some_and(|v| {
-        v.to_string_lossy()
-            .split(':')
-            .any(|d| d.eq_ignore_ascii_case("Hyprland"))
-    })
+fn desktop_mentions_hyprland(xdg_current_desktop: &str) -> bool {
+    xdg_current_desktop
+        .split(':')
+        .any(|d| d.eq_ignore_ascii_case("Hyprland"))
 }
 
 /// Starts the background `GlobalShortcuts` portal listener on [`crate::runtime::RUNTIME`].
@@ -300,7 +299,7 @@ pub fn start(callbacks: Callbacks) -> Handle {
         };
         let register_host = !crate::theme::host::sandboxed();
         let hyprland = crate::theme::hyprland::running()
-            || desktop_mentions_hyprland(std::env::var_os("XDG_CURRENT_DESKTOP").as_deref());
+            || desktop_mentions_hyprland(&crate::theme::host::env().xdg_current_desktop);
         run_on(conn, register_host, hyprland, callbacks, rx, configuring).await;
     });
     Handle { inner: Some(inner) }
@@ -1018,27 +1017,26 @@ mod tests {
     #[test]
     fn command_matches_package_kind() {
         assert_eq!(
-            command_for(Package::System),
+            command_for(Package::System, false),
             "totaldrop-desktop --screen=clipboard"
         );
         assert_eq!(
-            command_for(Package::Flatpak),
+            command_for(Package::System, true),
+            "snap run totaldrop --screen=clipboard"
+        );
+        assert_eq!(
+            command_for(Package::Flatpak, false),
             "flatpak run app.totaldrop.TotalDrop --screen=clipboard"
         );
     }
 
     #[test]
     fn desktop_detection_matches_hyprland_and_omarchy() {
-        use std::ffi::OsStr;
-
-        assert!(desktop_mentions_hyprland(Some(OsStr::new("Hyprland"))));
-        assert!(desktop_mentions_hyprland(Some(OsStr::new(
-            "Omarchy:Hyprland"
-        ))));
-        assert!(desktop_mentions_hyprland(Some(OsStr::new("hyprland"))));
-        assert!(!desktop_mentions_hyprland(Some(OsStr::new("KDE"))));
-        assert!(!desktop_mentions_hyprland(Some(OsStr::new(""))));
-        assert!(!desktop_mentions_hyprland(None));
+        assert!(desktop_mentions_hyprland("Hyprland"));
+        assert!(desktop_mentions_hyprland("Omarchy:Hyprland"));
+        assert!(desktop_mentions_hyprland("hyprland"));
+        assert!(!desktop_mentions_hyprland("KDE"));
+        assert!(!desktop_mentions_hyprland(""));
     }
 
     #[test]

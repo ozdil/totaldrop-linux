@@ -281,13 +281,21 @@ impl Inputs {
         let mut high_contrast = self.portal.high_contrast;
 
         let mut palette = match self.source {
-            Source::Cosmic => {
-                let c = self.cosmic.clone().unwrap_or_default();
-                if c.is_high_contrast {
-                    high_contrast = true;
+            Source::Cosmic => match &self.cosmic {
+                Some(c) => {
+                    if c.is_high_contrast {
+                        high_contrast = true;
+                    }
+                    c.palette()
                 }
-                c.palette()
-            }
+                None => {
+                    let dark = portal_dark.unwrap_or(true);
+                    match self.portal.accent {
+                        Some(a) => Palette::aurora(dark).with_accent(a),
+                        None => Palette::aurora(dark),
+                    }
+                }
+            },
             Source::Omarchy => self
                 .omarchy
                 .unwrap_or_else(|| Palette::aurora(portal_dark.unwrap_or(true))),
@@ -449,6 +457,17 @@ mod tests {
         assert!(look.palette.dark);
         assert_eq!(look.palette.accent.hex(), "#3584e4");
         assert!(look.reduced_motion);
+    }
+
+    #[test]
+    fn cosmic_missing_files_fall_back_to_portal_scheme_and_accent() {
+        let mut i = Inputs::new(&session("COSMIC", "", false));
+        i.cosmic = None;
+        i.portal.dark = Some(false);
+        i.portal.accent = Some(color::Rgb(0xe0, 0x1b, 0x24));
+        let look = i.look();
+        assert!(!look.palette.dark);
+        assert_eq!(look.palette.accent.hex(), "#e01b24");
     }
 
     #[test]

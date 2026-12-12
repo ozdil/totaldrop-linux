@@ -29,6 +29,13 @@ Item {
         }
     }
 
+    Component {
+        id: mainBox
+        Main {
+            visible: false
+        }
+    }
+
     TestCase {
         name: "SettingsPageGlobalShortcut"
         when: windowShown
@@ -188,6 +195,16 @@ Item {
             verify(bare !== null)
             compare(bare.shortcutReady, false)
             compare(bare.shortcutCommand, "")
+        }
+
+        function test_mainWiresSettingsPageToLauncherObjWithoutBindingLoop() {
+            const win = createTemporaryObject(mainBox, stage)
+            verify(win !== null)
+            win.openArgs(["--screen=settings"])
+            const cmdBox = findChild(win, "shortcutCommandBox")
+            verify(cmdBox !== null)
+            tryVerify(() => cmdBox.visible)
+            compare(cmdBox.text, "totaldrop-desktop --screen=clipboard")
         }
     }
 }

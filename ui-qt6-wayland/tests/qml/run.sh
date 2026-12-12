@@ -36,7 +36,7 @@ cp "$here/stub/qmldir" \
    "$here/stub/Launcher.qml" \
    "$here/stub/Transfer.qml" \
    "$mod/"
-for f in ActionCard Divider Field FocusScroller IconButton Mark PageHeader \
+for f in ActionCard Divider Field FocusScroller HomePage IconButton Main Mark PageHeader \
          PrimaryButton QrCode ReceivePage ResultPanel SecondaryButton \
          SendPage SettingsPage StageHeading Toggle TransferProgress \
          VerificationWords; do

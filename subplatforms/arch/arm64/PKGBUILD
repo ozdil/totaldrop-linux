@@ -5,21 +5,37 @@
 # Isolated Arch Linux sub-platform PKGBUILD for `aarch64` (ADR 0020).
 
 pkgname=totaldrop
-_ver=0.3.0-beta.6
+_ver=0.3.0-beta.7
 pkgver=${_ver//-/_}
 pkgrel=1
 pkgdesc='Send files straight to another device, end-to-end encrypted'
 arch=('aarch64')
 url='https://totaldrop.app'
 license=('GPL-3.0-or-later' 'MIT OR Apache-2.0')
-depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-svg'
-         'xdg-desktop-portal' 'hicolor-icon-theme' 'ttf-font' 'gcc-libs' 'glibc')
-makedepends=('cargo' 'lld')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-svg' 'libxcb' 'wayland'
+         'xdg-desktop-portal' 'hicolor-icon-theme' 'ttf-font'
+         'libgcc' 'libstdc++' 'glibc')
+makedepends=('cargo' 'lld' 'wayland-protocols')
+optdepends=('qqc2-desktop-style: Breeze controls under KDE Plasma'
+            'xdg-desktop-portal-kde: file chooser under KDE Plasma'
+            'xdg-desktop-portal-gtk: file chooser under Hyprland, Omarchy and GNOME'
+            'xdg-desktop-portal-hyprland: Hyprland and Omarchy Wayland integration'
+            'noto-fonts: Arabic, Hebrew, Devanagari, Bengali, Thai and other scripts'
+            'noto-fonts-cjk: Chinese, Japanese and Korean'
+            'nautilus-python: "Send with TotalDrop" in the Nautilus menu'
+            'python-caja: context menu support in Caja (MATE)'
+            'qadwaitadecorations-qt6: native Adwaita CSD decorations under GNOME Wayland')
 options=('!lto' '!debug')
 source=("$pkgname-$_ver.tar.gz::https://github.com/totaldrop-app/totaldrop-linux/archive/refs/tags/linux-arch-aarch64-v$_ver.tar.gz")
 sha256sums=('SKIP')
 
 _triple=aarch64-unknown-linux-gnu
+
+prepare() {
+  cd "$srcdir/totaldrop-linux-linux-arch-aarch64-v$_ver"
+  export RUSTUP_TOOLCHAIN=${TOTALDROP_RUST:-${RUSTUP_TOOLCHAIN:-1.99.1}}
+  cargo fetch --locked --target "$_triple"
+}
 
 build() {
   cd "$srcdir/totaldrop-linux-linux-arch-aarch64-v$_ver"
@@ -29,9 +45,23 @@ build() {
     --target "$_triple" -p totaldrop-linux -p totaldrop-cli
 }
 
+check() {
+  cd "$srcdir/totaldrop-linux-linux-arch-aarch64-v$_ver"
+  export RUSTUP_TOOLCHAIN=${TOTALDROP_RUST:-${RUSTUP_TOOLCHAIN:-1.99.1}}
+  export CXX_QT_AUTORCC_OPTIONS=--format-version:1:--no-zstd
+  local host_target
+  host_target=$(rustc -vV | sed -n 's/host: //p')
+  if [ "$host_target" != "$_triple" ]; then
+    return 0
+  fi
+  cargo --config target-arm64/cargo-config.toml test --frozen --release \
+    --target "$_triple" -p totaldrop-linux -p totaldrop-proto
+}
+
 package() {
   cd "$srcdir/totaldrop-linux-linux-arch-aarch64-v$_ver"
   packaging-common/linux/install.sh "$pkgdir" /usr "target/$_triple/release"
   install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" \
     LICENSES/GPL-3.0-or-later.txt LICENSES/MIT.txt LICENSES/Apache-2.0.txt
+  install -Dm644 LICENSING.md "$pkgdir/usr/share/licenses/$pkgname/LICENSING.md"
 }
