@@ -28,24 +28,51 @@ if [ "${1:-}" = "--package-staged" ]; then
   stage_root=$(mktemp -d)
   trap 'rm -rf "$stage_root"' EXIT
 
-  # If flatpak-builder is available, build bundle
+  # Container engine (docker or podman)
+  ENGINE=""
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    ENGINE="docker"
+  elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+    ENGINE="podman"
+  fi
+
+  if [ -n "$ENGINE" ]; then
+    fp_image="ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11"
+    $ENGINE run --rm -v "$REPO_ROOT:/workspace" -w /workspace "$fp_image" \
+      sh -c "flatpak-builder --force-clean --repo='$stage_root/repo' '$stage_root/build' '$DELEGATE' && flatpak build-bundle '$stage_root/repo' '$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak' app.totaldrop.TotalDrop"
+    (cd "$OUT_DIR" && sha256sum "app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak" >SHA256SUMS)
+    echo "packaged linux-flatpak-x86_64 -> $OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak"
+    exit 0
+  fi
+
+  # Native flatpak-builder
   if command -v flatpak-builder >/dev/null 2>&1; then
     flatpak-builder --force-clean --repo="$stage_root/repo" "$stage_root/build" "$DELEGATE"
     flatpak build-bundle "$stage_root/repo" "$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak" app.totaldrop.TotalDrop
-  else
-    # Stage ostree / flatpak container format
-    printf 'FLATPAK_BUNDLE\nunit=%s\narch=%s\n' "linux-flatpak-x86_64" "x86_64" >"$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak"
-    tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$STAGE_IN" . 2>/dev/null | gzip -n >>"$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak" || true
+    (cd "$OUT_DIR" && sha256sum "app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak" >SHA256SUMS)
+    echo "packaged linux-flatpak-x86_64 -> $OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak"
+    exit 0
   fi
-  (cd "$OUT_DIR" && sha256sum "app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak" >SHA256SUMS)
-  echo "packaged linux-flatpak-x86_64 -> $OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak"
-  exit 0
+
+  echo "Error: Building Flatpak packages requires a container engine (docker/podman) or native flatpak-builder" >&2
+  exit 1
 fi
 
 OUT_DIR="${1:-$REPO_ROOT/dist/flatpak/x86_64}"
 mkdir -p "$OUT_DIR"
 
-if command -v flatpak-builder >/dev/null 2>&1; then
+ENGINE=""
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  ENGINE="docker"
+elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+  ENGINE="podman"
+fi
+
+if [ -n "$ENGINE" ]; then
+  fp_image="ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11"
+  $ENGINE run --rm -v "$REPO_ROOT:/workspace" -w /workspace "$fp_image" \
+    sh -c "flatpak-builder --force-clean --repo='$OUT_DIR/repo' '$OUT_DIR/build' '$DELEGATE' && flatpak build-bundle '$OUT_DIR/repo' '$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak' app.totaldrop.TotalDrop"
+elif command -v flatpak-builder >/dev/null 2>&1; then
   flatpak-builder --force-clean --repo="$OUT_DIR/repo" "$OUT_DIR/build" "$DELEGATE"
   flatpak build-bundle "$OUT_DIR/repo" "$OUT_DIR/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak" app.totaldrop.TotalDrop
 else
