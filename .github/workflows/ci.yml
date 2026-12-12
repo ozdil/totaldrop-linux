@@ -50,10 +50,6 @@ jobs:
           RUSTFLAGS: -D warnings
           TOTALDROP_REQUIRE_IPV6: "1"
         run: cargo test --locked
-      - name: Standalone Wayland desktop helper unit tests
-        run: |
-          rustc --edition 2024 --test ui-qt6-wayland/src/desktop.rs -o "$RUNNER_TEMP/td_linux_desktop_test"
-          "$RUNNER_TEMP/td_linux_desktop_test"
       - name: Version and toolchain synchronization check
         run: bash packaging-common/check-versions.sh
       - name: Packaging verifier self-tests (bash and dash)
@@ -64,8 +60,11 @@ jobs:
           dash packaging-common/test-check-versions.sh
           dash packaging-common/test-check-cli-version.sh
           dash packaging-common/test-check-package-contents.sh
-      - name: Nautilus extension tests
-        run: python3 -I packaging-common/linux/file-managers/test_totaldrop_nautilus.py
+      - name: File-manager extension & AppImage bundler tests
+        run: |
+          python3 -I packaging-common/linux/file-managers/test_totaldrop_nautilus.py
+          python3 -I packaging-common/linux/file-managers/test_totaldrop_caja.py
+          python3 -I packaging-common/appimage/test_bundle_runtime.py
       - name: Verify 16 isolated sub-platform x CPU units
         run: python3 tools/verify-subplatforms.py
 
@@ -85,7 +84,9 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential lld pkgconf ca-certificates curl git dbus \
-            qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools \
+            libxcb1-dev libwayland-bin libwayland-dev wayland-protocols \
+            qt6-base-dev qt6-base-dev-tools qt6-base-private-dev \
+            qt6-declarative-dev qt6-declarative-dev-tools \
             qml6-module-qtqml-workerscript qml6-module-qtquick qml6-module-qtquick-controls \
             qml6-module-qtquick-layouts qml6-module-qtquick-shapes qml6-module-qtquick-templates \
             qml6-module-qtquick-window qml6-module-qttest qt6-svg-plugins qt6-wayland

@@ -17,6 +17,10 @@ builddeps  :
     - pkgconfig(Qt6Gui)
     - pkgconfig(Qt6Quick)
     - pkgconfig(Qt6WaylandClient)
+    - pkgconfig(wayland-client)
+    - pkgconfig(wayland-protocols)
+    - pkgconfig(wayland-scanner)
+    - pkgconfig(xcb)
     - rust
 rundeps    :
     - qt6-declarative
