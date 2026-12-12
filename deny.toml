@@ -27,11 +27,16 @@ allow = [
     "ISC",
     # webpki-roots (the Mozilla root list as data): permissive, compatible.
     "CDLA-Permissive-2.0",
+    # xxhash-rust (via notify 9 in totaldrop-linux): Boost Software License 1.0,
+    # permissive and compatible with MIT/Apache-2.0 and GPL/AGPL-3.0-or-later.
+    "BSL-1.0",
 ]
 # Add a license here only after checking that it is compatible with every
 # license in LICENSING.md, and say why in the pull request.
 exceptions = [
     { allow = ["GPL-3.0-or-later"], crate = "totaldrop-cli" },
+    { allow = ["AGPL-3.0-or-later"], crate = "totaldrop-rendezvous" },
+    { allow = ["AGPL-3.0-or-later"], crate = "totaldrop-relay" },
     { allow = ["GPL-3.0-or-later"], crate = "totaldrop-linux" },
     # Through dirs, only in the Linux app and CLI (GPL-3.0-or-later). MPL-2.0 is
     # file-level copyleft and compatible with the GPL; it never reaches the
