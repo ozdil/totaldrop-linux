@@ -178,26 +178,62 @@ deb)
 rpm|opensuse)
   spec=totaldrop.spec
   [ "$format" = opensuse ] && spec=totaldrop-opensuse.spec
-  docker run --rm -u "$(id -u):$(id -g)" \
-    -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e SOURCE_DATE_EPOCH \
-    -e "TD_SRC=$src" -e "TD_SPEC=$spec" \
-    -e "TD_CROSS=$rpm_cross" -e "TD_RPM_ARCH=$rpm_arch" \
-    -v "$work:/w" "$image" sh -ec '
-      mkdir -p /tmp/rpm/SOURCES && cp "/w/$TD_SRC.tar.gz" /tmp/rpm/SOURCES/
-      tar xzf "/w/$TD_SRC.tar.gz" -C /tmp "$TD_SRC/packaging/rpm/$TD_SPEC"
-      export RUSTUP_TOOLCHAIN=1.99.1
-      set -- --define "_topdir /tmp/rpm" \
-        --define "use_source_date_epoch_as_buildtime 1" \
-        --define "_buildhost reproducible" \
-        --define "clamp_mtime_to_source_date_epoch 1"
-      if [ "$TD_CROSS" = "1" ]; then
-        set -- --target="$TD_RPM_ARCH" --define "totaldrop_cross 1" \
-          --define "__strip /usr/bin/llvm-strip" \
-          --define "__objdump /usr/bin/llvm-objdump" "$@"
-      fi
-      rpmbuild "$@" -bb "/tmp/$TD_SRC/packaging/rpm/$TD_SPEC"
-      cp /tmp/rpm/RPMS/*/*.rpm /w/
-    '
+  if [ "$format" = opensuse ] && [ "$rpm_cross" -eq 0 ]; then
+    # openSUSE pulls in dbus-1-daemon with Qt 6, and dbus-daemon rejects
+    # SASL EXTERNAL auth when getpwuid(getuid()) has no passwd entry.
+    # Register the caller's numeric UID/GID before dropping privileges with
+    # setpriv so %check runs the full D-Bus test suite unprivileged and
+    # writes output RPMs owned by the host caller.
+    docker run --rm \
+      -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e SOURCE_DATE_EPOCH \
+      -e "TD_SRC=$src" -e "TD_SPEC=$spec" \
+      -e "TD_UID=$(id -u)" -e "TD_GID=$(id -g)" \
+      -v "$work:/w" "$image" sh -ec '
+        if ! { [ -r /etc/passwd ] && grep -q "^[^:]*:[^:]*:${TD_UID}:" /etc/passwd; } &&
+           ! { [ -r /usr/etc/passwd ] && grep -q "^[^:]*:[^:]*:${TD_UID}:" /usr/etc/passwd; }; then
+          printf "tdbuilder:x:%s:%s:TotalDrop Builder:/tmp:/bin/sh\n" "$TD_UID" "$TD_GID" >> /etc/passwd
+          chmod 0644 /etc/passwd
+        fi
+        if ! { [ -r /etc/group ] && grep -q "^[^:]*:[^:]*:${TD_GID}:" /etc/group; } &&
+           ! { [ -r /usr/etc/group ] && grep -q "^[^:]*:[^:]*:${TD_GID}:" /usr/etc/group; }; then
+          printf "tdbuilder:x:%s:\n" "$TD_GID" >> /etc/group
+          chmod 0644 /etc/group
+        fi
+        exec setpriv --reuid="$TD_UID" --regid="$TD_GID" --clear-groups sh -ec '\''
+          mkdir -p /tmp/rpm/SOURCES && cp "/w/$TD_SRC.tar.gz" /tmp/rpm/SOURCES/
+          tar xzf "/w/$TD_SRC.tar.gz" -C /tmp "$TD_SRC/packaging/rpm/$TD_SPEC"
+          export RUSTUP_TOOLCHAIN=1.99.1
+          rpmbuild \
+            --define "_topdir /tmp/rpm" \
+            --define "use_source_date_epoch_as_buildtime 1" \
+            --define "_buildhost reproducible" \
+            --define "clamp_mtime_to_source_date_epoch 1" \
+            -bb "/tmp/$TD_SRC/packaging/rpm/$TD_SPEC"
+          cp /tmp/rpm/RPMS/*/*.rpm /w/
+        '\''
+      '
+  else
+    docker run --rm -u "$(id -u):$(id -g)" \
+      -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e SOURCE_DATE_EPOCH \
+      -e "TD_SRC=$src" -e "TD_SPEC=$spec" \
+      -e "TD_CROSS=$rpm_cross" -e "TD_RPM_ARCH=$rpm_arch" \
+      -v "$work:/w" "$image" sh -ec '
+        mkdir -p /tmp/rpm/SOURCES && cp "/w/$TD_SRC.tar.gz" /tmp/rpm/SOURCES/
+        tar xzf "/w/$TD_SRC.tar.gz" -C /tmp "$TD_SRC/packaging/rpm/$TD_SPEC"
+        export RUSTUP_TOOLCHAIN=1.99.1
+        set -- --define "_topdir /tmp/rpm" \
+          --define "use_source_date_epoch_as_buildtime 1" \
+          --define "_buildhost reproducible" \
+          --define "clamp_mtime_to_source_date_epoch 1"
+        if [ "$TD_CROSS" = "1" ]; then
+          set -- --target="$TD_RPM_ARCH" --define "totaldrop_cross 1" \
+            --define "__strip /usr/bin/llvm-strip" \
+            --define "__objdump /usr/bin/llvm-objdump" "$@"
+        fi
+        rpmbuild "$@" -bb "/tmp/$TD_SRC/packaging/rpm/$TD_SPEC"
+        cp /tmp/rpm/RPMS/*/*.rpm /w/
+      '
+  fi
   cp "$work"/*.rpm "$out/" ;;
 arch)
   cp "$root/packaging/arch/PKGBUILD" "$work/"

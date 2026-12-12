@@ -11,7 +11,7 @@ RUN set -eu; \
     for attempt in 1 2 3; do \
       zypper --non-interactive refresh && \
       zypper --non-interactive install --no-recommends -y \
-        rpm-build cpio gcc-c++ lld pkgconf pkgconf-pkg-config curl git tar gzip findutils \
+        rpm-build cpio gcc-c++ lld pkgconf pkgconf-pkg-config curl git tar gzip findutils util-linux \
         ca-certificates ca-certificates-mozilla \
         libxcb-devel qt6-macros qt6-base-devel qt6-base-private-devel \
         qt6-declarative-devel qt6-quickcontrols2-devel qt6-declarative-tools \
