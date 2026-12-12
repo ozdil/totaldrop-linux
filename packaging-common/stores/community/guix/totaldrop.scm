@@ -6,8 +6,10 @@
   #:use-module (guix download)
   #:use-module (guix build-system cargo)
   #:use-module ((guix licenses) #:prefix license:)
+  #:use-module (gnu packages freedesktop)
   #:use-module (gnu packages qt)
-  #:use-module (gnu packages pkg-config))
+  #:use-module (gnu packages pkg-config)
+  #:use-module (gnu packages xorg))
 
 (define-public totaldrop
   (package
@@ -22,9 +24,9 @@
         (base32 "0000000000000000000000000000000000000000000000000000"))))
     (build-system cargo-build-system)
     (inputs
-     (list qtbase-6 qtdeclarative-6 qtwayland-6))
+     (list libxcb qtbase-6 qtdeclarative-6 qtsvg-6 qtwayland-6 wayland))
     (native-inputs
-     (list pkg-config))
+     (list pkg-config wayland wayland-protocols))
     (arguments
      `(#:cargo-build-flags '("-p" "totaldrop-linux" "-p" "totaldrop-cli")
        #:phases

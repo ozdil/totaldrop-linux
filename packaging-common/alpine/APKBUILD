@@ -25,13 +25,17 @@ depends="
 makedepends="
 	cargo
 	clang
+	libxcb-dev
 	lld
 	llvm
 	pkgconf
 	qt6-qtbase-dev
+	qt6-qtbase-private-dev
 	qt6-qtdeclarative-dev
 	qt6-qtsvg-dev
 	qt6-qtwayland-dev
+	wayland-dev
+	wayland-protocols
 	"
 checkdepends="dbus"
 # Needed only for `cargo fetch --locked` in prepare(); build() and check() run

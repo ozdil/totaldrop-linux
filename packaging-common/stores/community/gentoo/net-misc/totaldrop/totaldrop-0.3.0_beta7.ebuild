@@ -19,14 +19,18 @@ KEYWORDS="~amd64 ~arm64 ~riscv"
 IUSE="nautilus caja"
 
 RDEPEND="
+	dev-libs/wayland
 	dev-qt/qtbase:6[gui,widgets,network]
 	dev-qt/qtdeclarative:6
+	dev-qt/qtsvg:6
 	dev-qt/qtwayland:6
+	x11-libs/libxcb
 	nautilus? ( dev-python/nautilus-python )
 	caja? ( dev-python/caja-python )
 "
 DEPEND="${RDEPEND}"
 BDEPEND="
+	dev-libs/wayland-protocols
 	virtual/pkgconfig
 	dev-qt/qttools:6
 "

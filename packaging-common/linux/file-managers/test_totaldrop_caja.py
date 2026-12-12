@@ -102,12 +102,19 @@ class TestTotalDropCaja(unittest.TestCase):
     def test_local_uris_filters_non_file_schemes(self):
         mod = load()
         self.assertIsNone(mod.local_uris([]))
+        self.assertIsNone(mod.local_uris([FakeFile("")]))
         self.assertIsNone(mod.local_uris([FakeFile("smb://server/file.txt")]))
+        self.assertIsNone(mod.local_uris([FakeFile("sftp://server/file.txt")]))
         self.assertIsNone(mod.local_uris([FakeFile("trash:///file.txt")]))
         self.assertIsNone(mod.local_uris([FakeFile("file:///tmp/ok.txt"), FakeFile("http://evil/x")]))
+        uris = [
+            "file:///tmp/a.txt",
+            "file:///tmp/-rf%20%22x%22.txt",
+            "file:///tmp/;%20rm%20-rf%20/",
+        ]
         self.assertEqual(
-            mod.local_uris([FakeFile("file:///tmp/a.txt"), FakeFile("file:///tmp/b.txt")]),
-            ["file:///tmp/a.txt", "file:///tmp/b.txt"],
+            mod.local_uris([FakeFile(u) for u in uris]),
+            uris,
         )
 
     def test_menu_item_activation(self):

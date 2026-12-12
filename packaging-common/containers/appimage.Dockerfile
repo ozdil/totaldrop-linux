@@ -36,7 +36,7 @@ RUN set -eu; \
       patchelf squashfs-tools desktop-file-utils appstream python3 \
       qt6-base-dev-tools qt6-declarative-dev-tools \
       libwayland-bin wayland-protocols \
-      "pkgconf$suf" "qt6-base-dev$suf" "qt6-base-private-dev$suf" \
+      "pkgconf$suf" "libxcb1-dev$suf" "qt6-base-dev$suf" "qt6-base-private-dev$suf" \
       "qt6-declarative-dev$suf" "libwayland-dev$suf" \
       "qml6-module-qtqml-workerscript$suf" "qml6-module-qtquick$suf" \
       "qml6-module-qtquick-controls$suf" "qml6-module-qtquick-layouts$suf" \
