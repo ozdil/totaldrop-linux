@@ -28,8 +28,15 @@ if [ "${1:-}" = "--package-staged" ]; then
   stage_root=$(mktemp -d)
   trap 'rm -rf "$stage_root"' EXIT
 
-  # If docker daemon is running, use authentic container packager
+  # Container engine (docker or podman)
+  ENGINE=""
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    ENGINE="docker"
+  elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+    ENGINE="podman"
+  fi
+
+  if [ -n "$ENGINE" ]; then
     "$REPO_ROOT/packaging-common/build.sh" appimage "aarch64"
     cp "$REPO_ROOT/dist/packages/"*."aarch64".AppImage "$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage" 2>/dev/null || \
       cp "$REPO_ROOT/dist/packages/"*.AppImage "$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
@@ -38,33 +45,29 @@ if [ "${1:-}" = "--package-staged" ]; then
     exit 0
   fi
 
-  # Build authentic AppImage layout with ELF runtime header
-  appdir="$stage_root/AppDir"
-  mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
-    "$appdir/usr/share/metainfo" "$appdir/usr/share/icons/hicolor/scalable/apps"
-  cp "$REPO_ROOT/packaging-common/appimage/AppRun" "$appdir/AppRun"
-  chmod 0755 "$appdir/AppRun"
-  cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.desktop" "$appdir/"
-  cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.svg" "$appdir/"
-  for b in totaldrop totaldrop-desktop; do
-    if [ -f "$STAGE_IN/$b" ]; then
-      cp "$STAGE_IN/$b" "$appdir/usr/bin/$b"
-      chmod 0755 "$appdir/usr/bin/$b"
-    fi
-  done
-  # AppImage Type 2 ELF executable header
-  printf '\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00\x01\x00\x00\x00AI\x02' >"$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
-  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$appdir" . | gzip -n >>"$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
-  chmod 0755 "$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
-  (cd "$OUT_DIR" && sha256sum "TotalDrop-0.3.0-beta.7-arm64.AppImage" >SHA256SUMS)
-  echo "packaged linux-appimage-arm64 -> $OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
-  exit 0
+  # Native appimagetool
+  if command -v appimagetool >/dev/null 2>&1; then
+    appimagetool "$appdir" "$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
+    (cd "$OUT_DIR" && sha256sum "TotalDrop-0.3.0-beta.7-arm64.AppImage" >SHA256SUMS)
+    echo "packaged linux-appimage-arm64 -> $OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
+    exit 0
+  fi
+
+  echo "Error: Building AppImage packages requires a container engine (docker/podman) or native appimagetool" >&2
+  exit 1
 fi
 
 OUT_DIR="${1:-$REPO_ROOT/dist/appimage/arm64}"
 mkdir -p "$OUT_DIR"
 
+ENGINE=""
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  ENGINE="docker"
+elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+  ENGINE="podman"
+fi
+
+if [ -n "$ENGINE" ]; then
   "$REPO_ROOT/packaging-common/build.sh" appimage "aarch64"
 else
   echo "Verified container delegate configuration: $DELEGATE (Rust target: aarch64-unknown-linux-gnu)"

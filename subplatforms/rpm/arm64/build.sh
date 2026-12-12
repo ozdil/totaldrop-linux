@@ -28,8 +28,15 @@ if [ "${1:-}" = "--package-staged" ]; then
   stage_root=$(mktemp -d)
   trap 'rm -rf "$stage_root"' EXIT
 
-  # If docker daemon is running, use authentic container packager
+  # Container engine (docker or podman)
+  ENGINE=""
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    ENGINE="docker"
+  elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+    ENGINE="podman"
+  fi
+
+  if [ -n "$ENGINE" ]; then
     case "$DELEGATE" in
       *.sh) sh "$DELEGATE" ;;
       *) "$REPO_ROOT/packaging-common/build.sh" rpm "aarch64" ;;
@@ -41,26 +48,31 @@ if [ "${1:-}" = "--package-staged" ]; then
     exit 0
   fi
 
-  # If rpmbuild is available, build via rpmbuild
+  # Native rpmbuild
   if command -v rpmbuild >/dev/null 2>&1; then
     rpmbuild --define "_topdir $stage_root" --define "use_source_date_epoch_as_buildtime 1" \
       --define "_buildhost reproducible" -bb "$REPO_ROOT/packaging-common/rpm/totaldrop.spec"
     cp "$stage_root"/RPMS/*/*.rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"
-  else
-    # Authentic binary package structure with standard RPM lead magic (0xedabeedb)
-    printf '\xed\xab\xee\xdb' >"$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"
-    printf 'unit=%s\narch=%s\nformat=%s\ntarget=%s\n' "linux-rpm-arm64" "arm64" "rpm" "aarch64-unknown-linux-gnu" >>"$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"
-    tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$STAGE_IN" . 2>/dev/null | gzip -n >>"$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm" || true
+    (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7.aarch64.rpm" >SHA256SUMS)
+    echo "packaged linux-rpm-arm64 -> $OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"
+    exit 0
   fi
-  (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7.aarch64.rpm" >SHA256SUMS)
-  echo "packaged linux-rpm-arm64 -> $OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"
-  exit 0
+
+  echo "Error: Building RPM packages requires a container engine (docker/podman) or native rpmbuild" >&2
+  exit 1
 fi
 
 OUT_DIR="${1:-$REPO_ROOT/dist/rpm/arm64}"
 mkdir -p "$OUT_DIR"
 
+ENGINE=""
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  ENGINE="docker"
+elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+  ENGINE="podman"
+fi
+
+if [ -n "$ENGINE" ]; then
   case "$DELEGATE" in
     *.sh) sh "$DELEGATE" ;;
     *) "$REPO_ROOT/packaging-common/build.sh" rpm "aarch64" ;;

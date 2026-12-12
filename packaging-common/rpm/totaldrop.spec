@@ -46,8 +46,12 @@ Suggests:       google-noto-sans-cjk-fonts
 Recommends:     (kf6-qqc2-desktop-style if plasma-workspace)
 Recommends:     (xdg-desktop-portal-kde if plasma-workspace)
 Recommends:     (xdg-desktop-portal-gtk if gnome-shell)
+Recommends:     (qadwaitadecorations-qt6 if gnome-shell)
+Recommends:     (xdg-desktop-portal-cosmic if cosmic-session)
 # "Send with TotalDrop" in Nautilus's right-click menu (#303).
 Recommends:     (nautilus-python if nautilus)
+Recommends:     (python3-caja if caja)
+Suggests:       python3-caja
 
 %description
 TotalDrop sends files and folders from one device to another, end to end

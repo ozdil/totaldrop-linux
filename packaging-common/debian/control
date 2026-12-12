@@ -39,8 +39,9 @@ Depends: ${shlibs:Depends},
          hicolor-icon-theme
 Recommends: xdg-desktop-portal-gtk | xdg-desktop-portal-kde,
             adwaita-icon-theme | breeze-icon-theme,
-            fonts-noto-core
-Suggests: fonts-noto-cjk, qml6-module-org-kde-desktop, python3-nautilus
+            fonts-noto-core,
+            qadwaitadecorations-qt6
+Suggests: fonts-noto-cjk, qml6-module-org-kde-desktop, python3-nautilus, python3-caja
 Description: send files straight to another device, end-to-end encrypted
  TotalDrop sends files and folders from one device to another, end to end
  encrypted. Pick the files, share a short code or a QR code, and the other
