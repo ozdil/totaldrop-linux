@@ -32,16 +32,17 @@ tar -C "$root" --exclude=./target --exclude=./dist --exclude=./.git \
 gzip -n "$work/$src.tar"
 
 docker run --rm --platform linux/amd64 -u "$(id -u):$(id -g)" \
-  -e HOME=/tmp -e SOURCE_DATE_EPOCH -v "$work:/w" "$image" sh -ec "
-  mkdir -p /tmp/rpm/SOURCES && cp /w/$src.tar.gz /tmp/rpm/SOURCES/
-  tar xzf /w/$src.tar.gz -C /tmp $src/packaging-common/rpm/totaldrop.spec
+  -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e SOURCE_DATE_EPOCH \
+  -e "TD_SRC=$src" -v "$work:/w" "$image" sh -ec '
+  mkdir -p /tmp/rpm/SOURCES && cp "/w/$TD_SRC.tar.gz" /tmp/rpm/SOURCES/
+  tar xzf "/w/$TD_SRC.tar.gz" -C /tmp "$TD_SRC/packaging-common/rpm/totaldrop.spec"
   export RUSTUP_TOOLCHAIN=1.99.1
-  rpmbuild --target x86_64 --define '_topdir /tmp/rpm' \
-    --define 'use_source_date_epoch_as_buildtime 1' \
-    --define '_buildhost reproducible' \
-    --define 'clamp_mtime_to_source_date_epoch 1' \
-    -bb /tmp/$src/packaging-common/rpm/totaldrop.spec
-  cp /tmp/rpm/RPMS/x86_64/*.rpm /w/"
+  rpmbuild --target x86_64 --define "_topdir /tmp/rpm" \
+    --define "use_source_date_epoch_as_buildtime 1" \
+    --define "_buildhost reproducible" \
+    --define "clamp_mtime_to_source_date_epoch 1" \
+    -bb "/tmp/$TD_SRC/packaging-common/rpm/totaldrop.spec"
+  cp /tmp/rpm/RPMS/x86_64/*.rpm /w/'
 
 cp "$work"/*.rpm "$out/"
 ls -la "$out"

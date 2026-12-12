@@ -134,15 +134,18 @@ case $format in
 esac
 
 if [ "$format" = appimage ] && [ -n "$target_arch" ] && [ "$target_arch" != "$host_arch" ]; then
+  image="totaldrop-build-appimage-$target_arch"
   docker build -q --build-arg "TARGET_ARCH=$target_arch" -t "$image" \
     -f "$root/packaging/containers/$df.Dockerfile" "$root/packaging/containers" >/dev/null
 elif [ "$format" = alpine ] && [ "$alpine_cross" -eq 1 ]; then
   docker build -q --build-arg "ALPINE_TARGET=$alpine_target" -t "$image" \
     -f "$root/packaging/containers/alpine-cross.Dockerfile" "$root/packaging/containers" >/dev/null
 elif [ "$format" = deb ] && [ "$deb_cross" -eq 1 ]; then
+  image="totaldrop-build-deb-$deb_arch"
   docker build -q --build-arg "DEB_ARCH=$deb_arch" -t "$image" \
     -f "$root/packaging/containers/debian-cross.Dockerfile" "$root/packaging/containers" >/dev/null
 elif [ "$rpm_cross" -eq 1 ]; then
+  image="totaldrop-build-$format-$rpm_arch"
   docker build -q --build-arg "RPM_ARCH=$rpm_arch" -t "$image" \
     -f "$root/packaging/containers/$df-cross.Dockerfile" "$root/packaging/containers" >/dev/null
 elif [ "$format" = arch ] && [ "$arch_cross" -eq 1 ]; then
@@ -189,6 +192,12 @@ rpm|opensuse)
       -e "TD_SRC=$src" -e "TD_SPEC=$spec" \
       -e "TD_UID=$(id -u)" -e "TD_GID=$(id -g)" \
       -v "$work:/w" "$image" sh -ec '
+        case "$TD_UID" in
+          ""|*[!0-9]*) echo "invalid TD_UID: $TD_UID" >&2; exit 2 ;;
+        esac
+        case "$TD_GID" in
+          ""|*[!0-9]*) echo "invalid TD_GID: $TD_GID" >&2; exit 2 ;;
+        esac
         if ! { [ -r /etc/passwd ] && grep -q "^[^:]*:[^:]*:${TD_UID}:" /etc/passwd; } &&
            ! { [ -r /usr/etc/passwd ] && grep -q "^[^:]*:[^:]*:${TD_UID}:" /usr/etc/passwd; }; then
           printf "tdbuilder:x:%s:%s:TotalDrop Builder:/tmp:/bin/sh\n" "$TD_UID" "$TD_GID" >> /etc/passwd
@@ -199,7 +208,7 @@ rpm|opensuse)
           printf "tdbuilder:x:%s:\n" "$TD_GID" >> /etc/group
           chmod 0644 /etc/group
         fi
-        exec setpriv --reuid="$TD_UID" --regid="$TD_GID" --clear-groups sh -ec '\''
+        exec setpriv --reuid="$TD_UID" --regid="$TD_GID" --clear-groups --no-new-privs --inh-caps=-all sh -ec '\''
           mkdir -p /tmp/rpm/SOURCES && cp "/w/$TD_SRC.tar.gz" /tmp/rpm/SOURCES/
           tar xzf "/w/$TD_SRC.tar.gz" -C /tmp "$TD_SRC/packaging/rpm/$TD_SPEC"
           export RUSTUP_TOOLCHAIN=1.99.1

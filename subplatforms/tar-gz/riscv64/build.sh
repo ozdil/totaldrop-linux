@@ -28,7 +28,7 @@ if [ "${1:-}" = "--package-staged" ]; then
   trap 'rm -rf "$stage_root"' EXIT
   pkg_root="$stage_root/totaldrop-linux-0.3.0-beta.7-riscv64"
   mkdir -p "$pkg_root/bin" "$pkg_root/share/applications" "$pkg_root/share/metainfo" "$pkg_root/share/icons/hicolor/scalable/apps" "$pkg_root/LICENSES"
-  for bin_name in totaldrop totaldrop-linux; do
+  for bin_name in totaldrop totaldrop-desktop; do
     if [ -f "$STAGE_IN/$bin_name" ]; then
       cp "$STAGE_IN/$bin_name" "$pkg_root/bin/$bin_name"
       chmod 0755 "$pkg_root/bin/$bin_name"
@@ -45,7 +45,7 @@ PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}"
 BIN_DIR="${HOME}/.local/bin"
 SRC_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 mkdir -p "$BIN_DIR" "$PREFIX/applications" "$PREFIX/metainfo" "$PREFIX/icons/hicolor/scalable/apps"
-for b in totaldrop totaldrop-linux; do
+for b in totaldrop totaldrop-desktop; do
   [ -f "$SRC_DIR/bin/$b" ] && install -m 0755 "$SRC_DIR/bin/$b" "$BIN_DIR/$b"
 done
 install -m 0644 "$SRC_DIR/share/applications/app.totaldrop.TotalDrop.desktop" "$PREFIX/applications/"

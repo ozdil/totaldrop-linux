@@ -28,12 +28,25 @@ pub fn config_path() -> Option<PathBuf> {
 }
 
 /// Strip KDL comments (`//...`, nested `/*...*/`, and `/-` node/block comments)
-/// from the configuration text.
+/// from the configuration text while preserving double-quoted strings (so URLs
+/// such as `"https://..."` and globs like `"/tmp/*"` are not treated as comments).
 fn strip_kdl_comments(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '/' {
+        if c == '"' {
+            out.push(c);
+            while let Some(sc) = chars.next() {
+                out.push(sc);
+                if sc == '\\' {
+                    if let Some(escaped) = chars.next() {
+                        out.push(escaped);
+                    }
+                } else if sc == '"' {
+                    break;
+                }
+            }
+        } else if c == '/' {
             match chars.peek() {
                 Some('/') => {
                     // Line comment
@@ -74,8 +87,17 @@ fn strip_kdl_comments(s: &str) -> String {
                         }
                     }
                     let mut brace_depth: usize = 0;
-                    for next_c in chars.by_ref() {
+                    while let Some(next_c) = chars.next() {
                         match next_c {
+                            '"' => {
+                                while let Some(sc) = chars.next() {
+                                    if sc == '\\' {
+                                        let _ = chars.next();
+                                    } else if sc == '"' {
+                                        break;
+                                    }
+                                }
+                            }
                             '{' => brace_depth += 1,
                             '}' if brace_depth > 0 => {
                                 brace_depth -= 1;
@@ -227,5 +249,20 @@ mod tests {
             parse_geometry_corner_radius("geometry-corner-radius 1000000"),
             Some(64)
         );
+    }
+
+    #[test]
+    fn quoted_urls_and_globs_do_not_corrupt_comment_stripping() {
+        let kdl = r#"
+            spawn-at-startup "sh" "-c" "echo https://example.com /tmp/* \"escaped\""
+            /- ignored-node "brace { inside quote" ; geometry-corner-radius 10
+            window-rule {
+                geometry-corner-radius 10
+            }
+        "#;
+        assert_eq!(parse_geometry_corner_radius(kdl), Some(10));
+
+        let glob_before_radius = "spawn-at-startup \"/tmp/*\"\ngeometry-corner-radius 15\n";
+        assert_eq!(parse_geometry_corner_radius(glob_before_radius), Some(15));
     }
 }

@@ -253,6 +253,16 @@ run() {
     "$image" sh -ec "$1" sh "/pkg/$name"
 }
 
+# resolve_image PREFERRED FALLBACK: use the arch-suffixed cross image when
+# present, falling back to the native tag.
+resolve_image() {
+  if docker image inspect "$1" >/dev/null 2>&1; then
+    image=$1
+  else
+    image=$2
+  fi
+}
+
 [ $# -ge 1 ] || { echo "one or more .deb, .rpm, .pkg.tar.zst, .apk, .AppImage, .snap or .tar.gz packages" >&2; exit 2; }
 failed=0
 for arg in "$@"; do
@@ -264,16 +274,34 @@ for arg in "$@"; do
   strip=""
   case $name in
   *.deb) format=deb image=totaldrop-build-deb
+    case $name in
+      *_amd64.deb)   resolve_image totaldrop-build-deb-amd64 totaldrop-build-deb ;;
+      *_arm64.deb)   resolve_image totaldrop-build-deb-arm64 totaldrop-build-deb ;;
+      *_armhf.deb)   resolve_image totaldrop-build-deb-armhf totaldrop-build-deb ;;
+      *_ppc64el.deb) resolve_image totaldrop-build-deb-ppc64el totaldrop-build-deb ;;
+      *_riscv64.deb) resolve_image totaldrop-build-deb-riscv64 totaldrop-build-deb ;;
+      *_s390x.deb)   resolve_image totaldrop-build-deb-s390x totaldrop-build-deb ;;
+    esac
     list='dpkg-deb --fsys-tarfile "$1" | tar -t'
     # Prints "Field: value" for each field present, nothing for the rest.
     fields='dpkg-deb -f "$1" Depends Pre-Depends Recommends Suggests | sed "s/^Pre-Depends:/Depends:/"' ;;
   *.opensuse.*.rpm) format=opensuse image=totaldrop-build-opensuse
+    case $name in
+      *.armv7hl.rpm) resolve_image totaldrop-build-opensuse-armv7hl totaldrop-build-opensuse ;;
+      *.ppc64le.rpm) resolve_image totaldrop-build-opensuse-ppc64le totaldrop-build-opensuse ;;
+      *.riscv64.rpm) resolve_image totaldrop-build-opensuse-riscv64 totaldrop-build-opensuse ;;
+      *.s390x.rpm)   resolve_image totaldrop-build-opensuse-s390x totaldrop-build-opensuse ;;
+    esac
     list='rpm -qlp "$1"'
     fields='r=$(rpm -qp --requires "$1"); m=$(rpm -qp --recommends "$1"); s=$(rpm -qp --suggests "$1")
       printf "%s\n" "$r" | sed "s/^/depends: /"
       [ -z "$m" ] || printf "%s\n" "$m" | sed "s/^/recommends: /"
       [ -z "$s" ] || printf "%s\n" "$s" | sed "s/^/suggests: /"' ;;
   *.rpm) format=rpm image=totaldrop-build-rpm
+    case $name in
+      *.ppc64le.rpm) resolve_image totaldrop-build-rpm-ppc64le totaldrop-build-rpm ;;
+      *.s390x.rpm)   resolve_image totaldrop-build-rpm-s390x totaldrop-build-rpm ;;
+    esac
     list='rpm -qlp "$1"'
     fields='r=$(rpm -qp --requires "$1"); m=$(rpm -qp --recommends "$1"); s=$(rpm -qp --suggests "$1")
       printf "%s\n" "$r" | sed "s/^/depends: /"
@@ -281,22 +309,32 @@ for arg in "$@"; do
       [ -z "$s" ] || printf "%s\n" "$s" | sed "s/^/suggests: /"' ;;
   *.pkg.tar.zst) format=arch image=totaldrop-build-arch
     case $name in
-      *-aarch64.pkg.tar.zst) image=totaldrop-build-arch-aarch64 ;;
-      *-armv7h.pkg.tar.zst)  image=totaldrop-build-arch-armv7h ;;
-      *-riscv64.pkg.tar.zst) image=totaldrop-build-arch-riscv64 ;;
+      *-aarch64.pkg.tar.zst) resolve_image totaldrop-build-arch-aarch64 totaldrop-build-arch ;;
+      *-armv7h.pkg.tar.zst)  resolve_image totaldrop-build-arch-armv7h totaldrop-build-arch ;;
+      *-riscv64.pkg.tar.zst) resolve_image totaldrop-build-arch-riscv64 totaldrop-build-arch ;;
     esac
-    if ! docker image inspect "$image" >/dev/null 2>&1; then
-      image=totaldrop-build-arch
-    fi
     list='bsdtar -tf "$1"'
     # .PKGINFO says "depend = …" and "optdepend = …: why".
     fields='bsdtar -xOf "$1" .PKGINFO | sed -n "s/^\(depend\|optdepend\) = /\1: /p"' ;;
   *.AppImage) format=appimage image=totaldrop-build-appimage
+    case $name in
+      *-x86_64.AppImage)  resolve_image totaldrop-build-appimage-x86_64 totaldrop-build-appimage ;;
+      *-aarch64.AppImage) resolve_image totaldrop-build-appimage-aarch64 totaldrop-build-appimage ;;
+      *-armhf.AppImage)   resolve_image totaldrop-build-appimage-armhf totaldrop-build-appimage ;;
+    esac
     list='off=$(python3 -I -c "import struct,sys; f=open(sys.argv[1],\"rb\"); h=f.read(64); assert h[:4]==b\"\x7fELF\"; c=h[4]; e=\"<\" if h[5]==1 else \">\"; shoff,shent,shnum=(struct.unpack(e+\"IHH\",h[32:36]+h[46:50]) if c==1 else struct.unpack(e+\"QHH\",h[40:48]+h[58:62])); off=shoff+shent*shnum; f.seek(off); assert f.read(4)==b\"hsqs\"; print(off)" "$1")
       unsquashfs -o "$off" -l "$1"'
     strip='s|^squashfs-root/||p'
     fields=':' ;;
   totaldrop-desktop-*.tar.gz) format=appimage image=totaldrop-build-appimage
+    case $name in
+      *-x86_64.tar.gz)  resolve_image totaldrop-build-appimage-x86_64 totaldrop-build-appimage ;;
+      *-aarch64.tar.gz) resolve_image totaldrop-build-appimage-aarch64 totaldrop-build-appimage ;;
+      *-armhf.tar.gz)   resolve_image totaldrop-build-appimage-armhf totaldrop-build-appimage ;;
+      *-ppc64le.tar.gz) resolve_image totaldrop-build-appimage-ppc64le totaldrop-build-appimage ;;
+      *-riscv64.tar.gz) resolve_image totaldrop-build-appimage-riscv64 totaldrop-build-appimage ;;
+      *-s390x.tar.gz)   resolve_image totaldrop-build-appimage-s390x totaldrop-build-appimage ;;
+    esac
     list='tar -tzf "$1"'
     strip='s|^[^/]*/||p'
     fields=':' ;;

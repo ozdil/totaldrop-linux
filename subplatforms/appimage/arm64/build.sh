@@ -38,7 +38,7 @@ if [ "${1:-}" = "--package-staged" ]; then
 
   if [ -n "$ENGINE" ]; then
     "$REPO_ROOT/packaging-common/build.sh" appimage "aarch64"
-    cp "$REPO_ROOT/dist/packages/"*."aarch64".AppImage "$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage" 2>/dev/null || \
+    cp "$REPO_ROOT/dist/packages/"*-"aarch64".AppImage "$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage" 2>/dev/null || \
       cp "$REPO_ROOT/dist/packages/"*.AppImage "$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
     (cd "$OUT_DIR" && sha256sum "TotalDrop-0.3.0-beta.7-arm64.AppImage" >SHA256SUMS)
     echo "packaged linux-appimage-arm64 -> $OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
@@ -47,6 +47,27 @@ if [ "${1:-}" = "--package-staged" ]; then
 
   # Native appimagetool
   if command -v appimagetool >/dev/null 2>&1; then
+    appdir="$stage_root/AppDir"
+    mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/metainfo" \
+      "$appdir/usr/share/icons/hicolor/scalable/apps"
+    for b in totaldrop totaldrop-desktop; do
+      if [ -f "$STAGE_IN/$b" ]; then
+        install -m 0755 "$STAGE_IN/$b" "$appdir/usr/bin/$b"
+      fi
+    done
+    cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.desktop" "$appdir/app.totaldrop.TotalDrop.desktop"
+    cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.desktop" "$appdir/usr/share/applications/"
+    cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.metainfo.xml" "$appdir/usr/share/metainfo/"
+    cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.svg" "$appdir/app.totaldrop.TotalDrop.svg"
+    cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.svg" "$appdir/.DirIcon"
+    cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.svg" "$appdir/usr/share/icons/hicolor/scalable/apps/"
+    cat >"$appdir/AppRun" <<'EOF_RUN'
+#!/bin/sh
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec "$HERE/usr/bin/totaldrop-desktop" "$@"
+EOF_RUN
+    chmod 0755 "$appdir/AppRun"
     appimagetool "$appdir" "$OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"
     (cd "$OUT_DIR" && sha256sum "TotalDrop-0.3.0-beta.7-arm64.AppImage" >SHA256SUMS)
     echo "packaged linux-appimage-arm64 -> $OUT_DIR/TotalDrop-0.3.0-beta.7-arm64.AppImage"

@@ -135,30 +135,38 @@ pub fn define_colors(css: &str, dark: bool) -> HashMap<String, Colour> {
         }
     }
 
-    // 2-pass / fixed-point forward reference resolution following CSS cascade order
+    // 2-pass / fixed-point forward reference resolution following CSS cascade order.
+    // First converge without taking `var(--name, fallback)` defaults so a forward
+    // declaration (`--a: var(--b, #111); --b: #222;`) resolves to `--b` rather
+    // than prematurely locking onto its fallback; then resolve remaining
+    // fallbacks and any references depending on them.
     let mut resolved_decls: Vec<Option<Colour>> = vec![None; raw_decls.len()];
-    for _ in 0..10 {
-        let mut progressed = false;
-        let mut current_map: HashMap<String, Colour> = HashMap::new();
-        for (i, (name, _)) in raw_decls.iter().enumerate() {
-            if let Some(c) = resolved_decls.get(i).copied().flatten() {
-                current_map.insert(name.clone(), c);
-            }
-        }
-        for (i, (name, value)) in raw_decls.iter().enumerate() {
-            if resolved_decls.get(i).copied().flatten().is_some() {
-                continue;
-            }
-            if let Some(c) = eval_color(value, &current_map) {
-                if let Some(slot) = resolved_decls.get_mut(i) {
-                    *slot = Some(c);
+    for allow_fallback in [false, true] {
+        for _ in 0..10 {
+            let mut progressed = false;
+            let mut current_map: HashMap<String, Colour> = HashMap::new();
+            for (i, (name, _)) in raw_decls.iter().enumerate() {
+                if let Some(c) = resolved_decls.get(i).copied().flatten() {
+                    current_map.insert(name.clone(), c);
                 }
-                current_map.insert(name.clone(), c);
-                progressed = true;
             }
-        }
-        if !progressed {
-            break;
+            for (i, (name, value)) in raw_decls.iter().enumerate() {
+                if resolved_decls.get(i).copied().flatten().is_some() {
+                    continue;
+                }
+                if let Some(c) =
+                    eval_color_depth(value, &current_map, MAX_EVAL_DEPTH, allow_fallback)
+                {
+                    if let Some(slot) = resolved_decls.get_mut(i) {
+                        *slot = Some(c);
+                    }
+                    current_map.insert(name.clone(), c);
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                break;
+            }
         }
     }
 
@@ -181,7 +189,7 @@ fn declaration<'a>(s: &'a str, blocks: &[String], dark: bool) -> Option<(String,
         }
         let mut parts = rest.trim().splitn(2, char::is_whitespace);
         let (name, value) = (parts.next()?, parts.next()?);
-        return Some((name.to_owned(), value.trim()));
+        return Some((name.replace('-', "_"), value.trim()));
     }
     let rest = s.strip_prefix("--")?;
     let root = |b: &str| b == ":root" || b == "*";
@@ -212,8 +220,8 @@ fn strip_comments(s: &str) -> String {
     let mut rest = s;
     while let Some(start) = rest.find("/*") {
         out.push_str(&rest[..start]);
-        rest = match rest[start..].find("*/") {
-            Some(end) => &rest[start + end + 2..],
+        rest = match rest[start + 2..].find("*/") {
+            Some(end) => &rest[start + 2 + end + 2..],
             None => "",
         };
     }
@@ -387,22 +395,45 @@ fn rgb_to_oklch(rgb: Rgb) -> (f64, f64, f64) {
     (l, c, h)
 }
 
-fn parse_color_and_pct(s: &str, known: &HashMap<String, Colour>) -> Option<(Colour, Option<f64>)> {
+/// Maximum recursive nesting depth for CSS color expressions (`lighter()`,
+/// `color-mix()`, `var()` fallbacks, etc.) so malformed untrusted CSS cannot
+/// overflow the call stack.
+const MAX_EVAL_DEPTH: u8 = 32;
+
+fn parse_color_and_pct(
+    s: &str,
+    known: &HashMap<String, Colour>,
+    depth: u8,
+    allow_fallback: bool,
+) -> Option<(Colour, Option<f64>)> {
     let s = s.trim();
     if let Some((color_part, pct_part)) = s.rsplit_once(char::is_whitespace)
         && pct_part.ends_with('%')
         && let Ok(p) = pct_part.trim_end_matches('%').parse::<f64>()
         && p.is_finite()
         && (0.0..=100.0).contains(&p)
-        && let Some(c) = eval_color(color_part, known)
+        && let Some(c) = eval_color_depth(color_part, known, depth, allow_fallback)
     {
         return Some((c, Some(p / 100.0)));
     }
-    eval_color(s, known).map(|c| (c, None))
+    eval_color_depth(s, known, depth, allow_fallback).map(|c| (c, None))
 }
 
 /// Evaluate a full CSS Color 4 value or reference expression.
 pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour> {
+    eval_color_depth(value, known, MAX_EVAL_DEPTH, true)
+}
+
+fn eval_color_depth(
+    value: &str,
+    known: &HashMap<String, Colour>,
+    depth: u8,
+    allow_fallback: bool,
+) -> Option<Colour> {
+    if depth == 0 {
+        return None;
+    }
+    let next_depth = depth - 1;
     let v = value.trim();
 
     // Check `@name` theme reference
@@ -416,8 +447,8 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
         if let Some(col) = known.get(&name.trim().replace('-', "_")).copied() {
             return Some(col);
         }
-        if let Some(fallback) = args.get(1) {
-            return eval_color(fallback, known);
+        if allow_fallback && let Some(fallback) = args.get(1) {
+            return eval_color_depth(fallback, known, next_depth, allow_fallback);
         }
         return None;
     }
@@ -582,7 +613,7 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
         if args.len() != 2 {
             return None;
         }
-        let col = eval_color(args.first()?, known)?;
+        let col = eval_color_depth(args.first()?, known, next_depth, allow_fallback)?;
         let factor = parse_pct_or_num(args.get(1)?, 1.0)?;
         return Some(Colour {
             rgb: col.rgb,
@@ -596,7 +627,7 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
         if args.len() != 2 {
             return None;
         }
-        let col = eval_color(args.first()?, known)?;
+        let col = eval_color_depth(args.first()?, known, next_depth, allow_fallback)?;
         let factor = args
             .get(1)?
             .trim()
@@ -614,7 +645,7 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
 
     // lighter(color) -> shade(color, 1.3)
     if let Some(inner) = v.strip_prefix("lighter(").and_then(|s| s.strip_suffix(')')) {
-        let col = eval_color(inner, known)?;
+        let col = eval_color_depth(inner, known, next_depth, allow_fallback)?;
         let r = (f64::from(col.rgb.0) * 1.3).round().clamp(0.0, 255.0) as u8;
         let g = (f64::from(col.rgb.1) * 1.3).round().clamp(0.0, 255.0) as u8;
         let b = (f64::from(col.rgb.2) * 1.3).round().clamp(0.0, 255.0) as u8;
@@ -626,7 +657,7 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
 
     // darker(color) -> shade(color, 0.7)
     if let Some(inner) = v.strip_prefix("darker(").and_then(|s| s.strip_suffix(')')) {
-        let col = eval_color(inner, known)?;
+        let col = eval_color_depth(inner, known, next_depth, allow_fallback)?;
         let r = (f64::from(col.rgb.0) * 0.7).round().clamp(0.0, 255.0) as u8;
         let g = (f64::from(col.rgb.1) * 0.7).round().clamp(0.0, 255.0) as u8;
         let b = (f64::from(col.rgb.2) * 0.7).round().clamp(0.0, 255.0) as u8;
@@ -642,8 +673,8 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
         if args.len() != 3 {
             return None;
         }
-        let c1 = eval_color(args.first()?, known)?;
-        let c2 = eval_color(args.get(1)?, known)?;
+        let c1 = eval_color_depth(args.first()?, known, next_depth, allow_fallback)?;
+        let c2 = eval_color_depth(args.get(1)?, known, next_depth, allow_fallback)?;
         let factor = parse_pct_or_num(args.get(2)?, 1.0)?.clamp(0.0, 1.0);
 
         let r = ((1.0 - factor) * f64::from(c1.rgb.0) + factor * f64::from(c2.rgb.0))
@@ -673,8 +704,8 @@ pub fn eval_color(value: &str, known: &HashMap<String, Colour>) -> Option<Colour
             return None;
         }
         let space = args.first()?.trim().strip_prefix("in ")?.trim();
-        let (c1, p1_opt) = parse_color_and_pct(args.get(1)?, known)?;
-        let (c2, p2_opt) = parse_color_and_pct(args.get(2)?, known)?;
+        let (c1, p1_opt) = parse_color_and_pct(args.get(1)?, known, next_depth, allow_fallback)?;
+        let (c2, p2_opt) = parse_color_and_pct(args.get(2)?, known, next_depth, allow_fallback)?;
 
         let (w1, w2) = match (p1_opt, p2_opt) {
             (Some(p1), Some(p2)) => {
@@ -923,6 +954,7 @@ fn theme_roots(
     data_home: Option<PathBuf>,
     home: Option<PathBuf>,
     xdg_data_dirs: Option<&OsStr>,
+    nixos_dir: Option<&Path>,
 ) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let mut push_unique = |path: PathBuf| {
@@ -947,9 +979,10 @@ fn theme_roots(
         push_unique(PathBuf::from("/usr/local/share/themes"));
     }
     push_unique(PathBuf::from("/usr/share/themes"));
-    let nixos = PathBuf::from("/run/current-system/sw/share/themes");
-    if nixos.is_dir() {
-        push_unique(nixos);
+    if let Some(nixos) = nixos_dir
+        && nixos.is_dir()
+    {
+        push_unique(nixos.to_path_buf());
     }
     roots
 }
@@ -988,6 +1021,7 @@ pub fn theme_css(name: &str, dark: bool) -> Option<PathBuf> {
         super::host::data_dir(),
         super::host::home_dir(),
         super::host::env().xdg_data_dirs.as_deref(),
+        Some(Path::new("/run/current-system/sw/share/themes")),
     );
     theme_css_in(&roots, name, dark)
 }
@@ -1328,6 +1362,7 @@ mod tests {
             Some(OsStr::new(
                 "/app/share:relative/ignored:/usr/share:/usr/share/runtime/share:/usr/share",
             )),
+            None,
         );
         assert_eq!(
             roots,
@@ -1340,7 +1375,7 @@ mod tests {
             ]
         );
 
-        let fallback = theme_roots(None, None, Some(OsStr::new("relative-only:")));
+        let fallback = theme_roots(None, None, Some(OsStr::new("relative-only:")), None);
         assert_eq!(
             fallback,
             vec![
@@ -1348,6 +1383,11 @@ mod tests {
                 PathBuf::from("/usr/share/themes"),
             ]
         );
+
+        let nix = scratch("nixos-themes");
+        let with_nix = theme_roots(None, None, None, Some(&nix));
+        assert!(with_nix.ends_with(std::slice::from_ref(&nix)));
+        let _ = std::fs::remove_dir_all(&nix);
     }
 
     #[test]
@@ -1366,6 +1406,7 @@ mod tests {
             Some(user_data.clone()),
             None,
             Some(runtime_share.as_os_str()),
+            None,
         );
         assert_eq!(
             theme_css_in(&roots, "adw-gtk3", false),
@@ -1423,5 +1464,47 @@ mod tests {
         assert!(read_css(&oversized).is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn eval_color_bounds_recursion_depth() {
+        let deep_lighter = format!(
+            "{}{}{}",
+            "lighter(".repeat(5000),
+            "#102030",
+            ")".repeat(5000)
+        );
+        assert_eq!(eval_color(&deep_lighter, &HashMap::new()), None);
+
+        let deep_var = format!(
+            "{}{}{}",
+            "var(--missing, ".repeat(5000),
+            "#102030",
+            ")".repeat(5000)
+        );
+        assert_eq!(eval_color(&deep_var, &HashMap::new()), None);
+
+        let shallow = "lighter(lighter(darker(#406080)))";
+        assert!(eval_color(shallow, &HashMap::new()).is_some());
+    }
+
+    #[test]
+    fn strip_comments_handles_slash_star_slash_and_hyphen_define_color_and_deferred_fallback() {
+        let css = "/*/ @define-color leak #ff0000; */\n\
+                   @define-color accent-bg-color #112233;\n\
+                   @define-color accent_copy @accent-bg-color;\n\
+                   :root {\n\
+                       --forward-with-fallback: var(--defined-later, #111111);\n\
+                       --defined-later: #222222;\n\
+                       --missing-with-fallback: var(--does-not-exist, #333333);\n\
+                       --uses-missing: var(--missing-with-fallback);\n\
+                   }";
+        let c = define_colors(css, false);
+        assert!(!c.contains_key("leak"));
+        assert_eq!(c["accent_bg_color"].rgb.hex(), "#112233");
+        assert_eq!(c["accent_copy"].rgb.hex(), "#112233");
+        assert_eq!(c["forward_with_fallback"].rgb.hex(), "#222222");
+        assert_eq!(c["missing_with_fallback"].rgb.hex(), "#333333");
+        assert_eq!(c["uses_missing"].rgb.hex(), "#333333");
     }
 }

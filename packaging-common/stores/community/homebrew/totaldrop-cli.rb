@@ -13,10 +13,10 @@ class TotaldropCli < Formula
 
   on_linux do
     if Hardware::CPU.intel?
-      url "https://github.com/totaldrop-app/totaldrop/releases/download/cli-v0.2.0-beta.6/totaldrop-cli-x86_64-unknown-linux-musl.tar.gz"
+      url "https://github.com/totaldrop-app/totaldrop/releases/download/cli-v0.2.0-beta.6/totaldrop-cli-0.2.0-beta.6-x86_64-unknown-linux-musl.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     elsif Hardware::CPU.arm?
-      url "https://github.com/totaldrop-app/totaldrop/releases/download/cli-v0.2.0-beta.6/totaldrop-cli-aarch64-unknown-linux-musl.tar.gz"
+      url "https://github.com/totaldrop-app/totaldrop/releases/download/cli-v0.2.0-beta.6/totaldrop-cli-0.2.0-beta.6-aarch64-unknown-linux-musl.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
   end

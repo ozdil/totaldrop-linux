@@ -26,20 +26,23 @@ finish-args:
   # Desktop notifications use org.freedesktop.portal.Notification (ashpd),
   # which requires no direct D-Bus talk-name (Y-01, #770).
   # The desktop's theme, read only (linux/src/theme): Omarchy's theme folder,
-  # the person's GTK settings and themes, and Hyprland's plain config files
-  # (for decoration:rounding). Plasma's kdeglobals values arrive live through
-  # the Settings portal (org.kde.kdeglobals.*) without a kdeglobals bind mount (#299).
+  # the person's GTK settings and themes, COSMIC's RON config, Niri's KDL
+  # config, and Hyprland's plain config files (for decoration:rounding).
+  # Plasma's kdeglobals values arrive live through the Settings portal
+  # (org.kde.kdeglobals.*) without a kdeglobals bind mount (#299).
   # Hyprland's runtime socket directory (xdg-run/hypr) is intentionally NOT
   # mounted because :ro bind mounts do not block connect()/write() on Unix
   # sockets (#770).
-  # Flathub's linter calls the GTK, Hyprland and Omarchy ones unnecessary,
-  # because GTK apps theme themselves through the runtime; TotalDrop is a Qt
-  # app that copies the desktop's colours and corner rounding (docs/tasarim.md),
-  # so it reads them. Installed Flathub org.gtk.Gtk3theme.* runtime extensions
-  # are discovered automatically via XDG_DATA_DIRS (/usr/share/runtime/share/themes);
-  # host /usr/share/themes and legacy ~/.themes are not exposed to the sandbox.
+  # Flathub's linter calls the GTK, Hyprland, Niri, COSMIC and Omarchy ones
+  # unnecessary, because GTK apps theme themselves through the runtime;
+  # TotalDrop is a Qt app that copies the desktop's colours and corner rounding
+  # (docs/tasarim.md), so it reads them. Installed Flathub
+  # org.gtk.Gtk3theme.* runtime extensions are discovered automatically via
+  # XDG_DATA_DIRS (/usr/share/runtime/share/themes); host /usr/share/themes
+  # and legacy ~/.themes are not exposed to the sandbox.
   # The reasons are in lint-exceptions.json.
   - --filesystem=xdg-config/hypr:ro
+  - --filesystem=xdg-config/niri:ro
   - --filesystem=xdg-config/omarchy:ro
   - --filesystem=xdg-data/omarchy:ro
   # Flatpak has no xdg-state location: the XDG default.

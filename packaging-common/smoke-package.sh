@@ -65,12 +65,12 @@ case "$format" in
   deb)
     image="totaldrop-build-deb"
     case "$target" in
-      amd64)   multiarch=x86_64-linux-gnu;      [ "$host_m" = x86_64 ]  || qarch=x86_64 ;;
-      arm64)   multiarch=aarch64-linux-gnu;     [ "$host_m" = aarch64 ] || qarch=aarch64 ;;
-      armhf)   multiarch=arm-linux-gnueabihf;   qarch=arm ;;
-      ppc64el) multiarch=powerpc64le-linux-gnu; qarch=ppc64le ;;
-      riscv64) multiarch=riscv64-linux-gnu;     qarch=riscv64 ;;
-      s390x)   multiarch=s390x-linux-gnu;       qarch=s390x ;;
+      amd64)   multiarch=x86_64-linux-gnu;      [ "$host_m" = x86_64 ]  || { qarch=x86_64;  image="totaldrop-build-deb-$target"; } ;;
+      arm64)   multiarch=aarch64-linux-gnu;     [ "$host_m" = aarch64 ] || { qarch=aarch64; image="totaldrop-build-deb-$target"; } ;;
+      armhf)   multiarch=arm-linux-gnueabihf;   qarch=arm;     image="totaldrop-build-deb-$target" ;;
+      ppc64el) multiarch=powerpc64le-linux-gnu; qarch=ppc64le; image="totaldrop-build-deb-$target" ;;
+      riscv64) multiarch=riscv64-linux-gnu;     [ "$host_m" = riscv64 ] || { qarch=riscv64; image="totaldrop-build-deb-$target"; } ;;
+      s390x)   multiarch=s390x-linux-gnu;       [ "$host_m" = s390x ]   || { qarch=s390x;   image="totaldrop-build-deb-$target"; } ;;
       *) echo "smoke-package: unsupported Debian architecture: $target" >&2; exit 2 ;;
     esac
     ld_path="/usr/lib/$multiarch" ;;
@@ -79,8 +79,8 @@ case "$format" in
     case "$target" in
       x86_64)  [ "$host_m" = x86_64 ]  || qarch=x86_64 ;;
       aarch64) [ "$host_m" = aarch64 ] || qarch=aarch64 ;;
-      ppc64le) qarch=ppc64le; sysroot=/sysroot/ppc64le; ld_path=/usr/lib64:/lib64 ;;
-      s390x)   qarch=s390x;   sysroot=/sysroot/s390x;   ld_path=/usr/lib64:/lib64 ;;
+      ppc64le) [ "$host_m" = ppc64le ] || { image="totaldrop-build-rpm-$target"; qarch=ppc64le; sysroot=/sysroot/ppc64le; ld_path=/usr/lib64:/lib64; } ;;
+      s390x)   [ "$host_m" = s390x ]   || { image="totaldrop-build-rpm-$target"; qarch=s390x;   sysroot=/sysroot/s390x;   ld_path=/usr/lib64:/lib64; } ;;
       *) echo "smoke-package: unsupported Fedora RPM architecture: $target" >&2; exit 2 ;;
     esac ;;
   opensuse)
@@ -88,21 +88,21 @@ case "$format" in
     case "$target" in
       x86_64)  [ "$host_m" = x86_64 ]  || qarch=x86_64 ;;
       aarch64) [ "$host_m" = aarch64 ] || qarch=aarch64 ;;
-      armv7hl) qarch=arm;     sysroot=/sysroot/armv7hl; ld_path=/usr/lib:/lib ;;
-      ppc64le) qarch=ppc64le; sysroot=/sysroot/ppc64le; ld_path=/usr/lib64:/lib64 ;;
-      riscv64) qarch=riscv64; sysroot=/sysroot/riscv64; ld_path=/usr/lib64:/lib64 ;;
-      s390x)   qarch=s390x;   sysroot=/sysroot/s390x;   ld_path=/usr/lib64:/lib64 ;;
+      armv7hl) [ "$host_m" = armv7hl ] || { image="totaldrop-build-opensuse-$target"; qarch=arm;     sysroot=/sysroot/armv7hl; ld_path=/usr/lib:/lib; } ;;
+      ppc64le) [ "$host_m" = ppc64le ] || { image="totaldrop-build-opensuse-$target"; qarch=ppc64le; sysroot=/sysroot/ppc64le; ld_path=/usr/lib64:/lib64; } ;;
+      riscv64) [ "$host_m" = riscv64 ] || { image="totaldrop-build-opensuse-$target"; qarch=riscv64; sysroot=/sysroot/riscv64; ld_path=/usr/lib64:/lib64; } ;;
+      s390x)   [ "$host_m" = s390x ]   || { image="totaldrop-build-opensuse-$target"; qarch=s390x;   sysroot=/sysroot/s390x;   ld_path=/usr/lib64:/lib64; } ;;
       *) echo "smoke-package: unsupported openSUSE RPM architecture: $target" >&2; exit 2 ;;
     esac ;;
   appimage)
     image="totaldrop-build-appimage"
     case "$target" in
-      x86_64)  multiarch=x86_64-linux-gnu;      [ "$host_m" = x86_64 ]  || qarch=x86_64 ;;
-      aarch64) multiarch=aarch64-linux-gnu;     [ "$host_m" = aarch64 ] || qarch=aarch64 ;;
-      armhf)   multiarch=arm-linux-gnueabihf;   qarch=arm ;;
-      ppc64le) multiarch=powerpc64le-linux-gnu; qarch=ppc64le ;;
-      riscv64) multiarch=riscv64-linux-gnu;     qarch=riscv64 ;;
-      s390x)   multiarch=s390x-linux-gnu;       qarch=s390x ;;
+      x86_64)  multiarch=x86_64-linux-gnu;      [ "$host_m" = x86_64 ]  || { qarch=x86_64;  image="totaldrop-build-appimage-$target"; } ;;
+      aarch64) multiarch=aarch64-linux-gnu;     [ "$host_m" = aarch64 ] || { qarch=aarch64; image="totaldrop-build-appimage-$target"; } ;;
+      armhf)   multiarch=arm-linux-gnueabihf;   [ "$host_m" = armhf ]   || { qarch=arm;     image="totaldrop-build-appimage-$target"; } ;;
+      ppc64le) multiarch=powerpc64le-linux-gnu; [ "$host_m" = ppc64le ] || { qarch=ppc64le; image="totaldrop-build-appimage-$target"; } ;;
+      riscv64) multiarch=riscv64-linux-gnu;     [ "$host_m" = riscv64 ] || { qarch=riscv64; image="totaldrop-build-appimage-$target"; } ;;
+      s390x)   multiarch=s390x-linux-gnu;       [ "$host_m" = s390x ]   || { qarch=s390x;   image="totaldrop-build-appimage-$target"; } ;;
       *) echo "smoke-package: unsupported AppImage/portable architecture: $target" >&2; exit 2 ;;
     esac ;;
   arch)

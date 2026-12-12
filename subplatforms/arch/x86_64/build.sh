@@ -31,7 +31,7 @@ if [ "${1:-}" = "--package-staged" ]; then
   # If docker daemon is running, use authentic container packager
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     "$REPO_ROOT/packaging-common/build.sh" arch "x86_64"
-    cp "$REPO_ROOT/dist/packages/"*."x86_64".pkg.tar.zst "$OUT_DIR/totaldrop-0.3.0-beta.7-x86_64.pkg.tar.zst" 2>/dev/null || \
+    cp "$REPO_ROOT/dist/packages/"*-"x86_64".pkg.tar.zst "$OUT_DIR/totaldrop-0.3.0-beta.7-x86_64.pkg.tar.zst" 2>/dev/null || \
       cp "$REPO_ROOT/dist/packages/"*.pkg.tar.zst "$OUT_DIR/totaldrop-0.3.0-beta.7-x86_64.pkg.tar.zst"
     (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7-x86_64.pkg.tar.zst" >SHA256SUMS)
     echo "packaged linux-arch-x86_64 -> $OUT_DIR/totaldrop-0.3.0-beta.7-x86_64.pkg.tar.zst"
@@ -67,7 +67,7 @@ if [ "${1:-}" = "--package-staged" ]; then
   cat >"$pkg_dest/.PKGINFO" <<EOF_PKG
 pkgname = totaldrop
 pkgbase = totaldrop
-pkgver = 0.3.0-beta.7-1
+pkgver = 0.3.0_beta.7-1
 pkgdesc = Send files straight to another device, end-to-end encrypted
 url = https://totaldrop.app
 builddate = ${SOURCE_DATE_EPOCH:-1760000000}
@@ -75,16 +75,23 @@ packager = TotalDrop Contributors <hello@totaldrop.app>
 size = 12000000
 arch = x86_64
 license = GPL-3.0-or-later
+license = MIT OR Apache-2.0
+depend = qt6-base
 depend = qt6-declarative
 depend = qt6-wayland
-optdepend = python-nautilus: Send via TotalDrop in Nautilus
+depend = qt6-svg
+depend = libxcb
+depend = wayland
+depend = xdg-desktop-portal
+depend = hicolor-icon-theme
+optdepend = nautilus-python: Send via TotalDrop in Nautilus
 optdepend = python-caja: Send via TotalDrop in Caja
 EOF_PKG
 
   cat >"$pkg_dest/.BUILDINFO" <<EOF_BLD
 format = 2
 pkgname = totaldrop
-pkgver = 0.3.0-beta.7-1
+pkgver = 0.3.0_beta.7-1
 pkgarch = x86_64
 EOF_BLD
 

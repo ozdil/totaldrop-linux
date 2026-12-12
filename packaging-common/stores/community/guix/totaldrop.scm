@@ -31,10 +31,13 @@
      `(#:cargo-build-flags '("-p" "totaldrop-linux" "-p" "totaldrop-cli")
        #:phases
        (modify-phases %standard-phases
+         (add-before 'build 'set-rcc-options
+           (lambda _
+             (setenv "CXX_QT_AUTORCC_OPTIONS" "--format-version:1:--no-zstd")))
          (replace 'install
            (lambda* (#:key outputs #:allow-other-keys)
              (let ((out (assoc-ref outputs "out")))
-               (invoke "sh" "packaging/linux/install.sh" out "/usr" "target/release")))))))
+               (invoke "sh" "packaging/linux/install.sh" "" out "target/release")))))))
     (home-page "https://totaldrop.app")
     (synopsis "Send files straight to another device, end-to-end encrypted")
     (description "TotalDrop is an end-to-end encrypted file transfer tool with

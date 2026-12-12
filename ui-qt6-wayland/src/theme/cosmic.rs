@@ -225,6 +225,62 @@ fn find_ron_field<'a>(clean: &'a str, field: &str) -> Option<&'a str> {
     None
 }
 
+/// Parse a single finite RON floating-point or integer literal (including
+/// optional sign and scientific notation like `1.5e-4`) at the start of `s`.
+fn parse_leading_ron_number(s: &str) -> Option<(f64, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    if matches!(bytes.get(i), Some(b'+' | b'-')) {
+        i += 1;
+    }
+    let mut has_digit = false;
+    while matches!(bytes.get(i), Some(b'0'..=b'9')) {
+        has_digit = true;
+        i += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        while matches!(bytes.get(i), Some(b'0'..=b'9')) {
+            has_digit = true;
+            i += 1;
+        }
+    }
+    if !has_digit {
+        return None;
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        let exp_start = i;
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let mut exp_digits = false;
+        while matches!(bytes.get(i), Some(b'0'..=b'9')) {
+            exp_digits = true;
+            i += 1;
+        }
+        if !exp_digits {
+            i = exp_start;
+        }
+    }
+    let v = s.get(..i)?.parse::<f64>().ok()?;
+    v.is_finite().then_some((v, i))
+}
+
+fn channels_to_rgb(r: f64, g: f64, b: f64) -> Option<Rgb> {
+    // COSMIC stores sRGB channels as unit floats [0.0, 1.0], occasionally
+    // slightly outside [0.0, 1.0] due to Oklab/sRGB gamut conversion rounding.
+    if (-0.5..=1.5).contains(&r) && (-0.5..=1.5).contains(&g) && (-0.5..=1.5).contains(&b) {
+        Rgb::from_unit(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0))
+    } else {
+        Some(Rgb(
+            (r.clamp(0.0, 255.0)).round() as u8,
+            (g.clamp(0.0, 255.0)).round() as u8,
+            (b.clamp(0.0, 255.0)).round() as u8,
+        ))
+    }
+}
+
 /// Parse an RGB colour from a RON value string.
 ///
 /// Supports:
@@ -243,16 +299,10 @@ pub fn parse_ron_color(s: &str) -> Option<Rgb> {
     // Try finding named fields like red:, green:, blue: or r:, g:, b:
     let parse_channel = |field_names: &[&str]| -> Option<f64> {
         for field in field_names {
-            if let Some(rest) = find_ron_field(&clean, field) {
-                let num_str: String = rest
-                    .chars()
-                    .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
-                    .collect();
-                if let Ok(v) = num_str.parse::<f64>()
-                    && v.is_finite()
-                {
-                    return Some(v);
-                }
+            if let Some(rest) = find_ron_field(&clean, field)
+                && let Some((v, _)) = parse_leading_ron_number(rest)
+            {
+                return Some(v);
             }
         }
         None
@@ -263,49 +313,28 @@ pub fn parse_ron_color(s: &str) -> Option<Rgb> {
     let b_opt = parse_channel(&["blue", "b"]);
 
     if let (Some(r), Some(g), Some(b)) = (r_opt, g_opt, b_opt) {
-        return if r <= 1.0 && g <= 1.0 && b <= 1.0 && r >= 0.0 && g >= 0.0 && b >= 0.0 {
-            Rgb::from_unit(r, g, b)
-        } else {
-            Some(Rgb(
-                (r.clamp(0.0, 255.0)).round() as u8,
-                (g.clamp(0.0, 255.0)).round() as u8,
-                (b.clamp(0.0, 255.0)).round() as u8,
-            ))
-        };
+        return channels_to_rgb(r, g, b);
     }
 
     // Try positional tuple: `(r, g, b)`
     let mut numbers = Vec::new();
-    let mut cur = String::new();
-    for c in clean.chars() {
-        if c.is_ascii_digit() || c == '.' || c == '-' {
-            cur.push(c);
-        } else if !cur.is_empty() {
-            if let Ok(v) = cur.parse::<f64>()
-                && v.is_finite()
-            {
-                numbers.push(v);
-            }
-            cur.clear();
+    let bytes = clean.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if !prev_ident
+            && matches!(bytes[i], b'0'..=b'9' | b'-' | b'+')
+            && let Some((v, consumed)) = parse_leading_ron_number(&clean[i..])
+        {
+            numbers.push(v);
+            i += consumed;
+            continue;
         }
-    }
-    if !cur.is_empty()
-        && let Ok(v) = cur.parse::<f64>()
-        && v.is_finite()
-    {
-        numbers.push(v);
+        i += 1;
     }
 
     if numbers.len() >= 3 {
-        let (r, g, b) = (numbers[0], numbers[1], numbers[2]);
-        if r <= 1.0 && g <= 1.0 && b <= 1.0 && r >= 0.0 && g >= 0.0 && b >= 0.0 {
-            return Rgb::from_unit(r, g, b);
-        }
-        return Some(Rgb(
-            (r.clamp(0.0, 255.0)).round() as u8,
-            (g.clamp(0.0, 255.0)).round() as u8,
-            (b.clamp(0.0, 255.0)).round() as u8,
-        ));
+        return channels_to_rgb(numbers[0], numbers[1], numbers[2]);
     }
 
     None
@@ -322,16 +351,8 @@ pub fn parse_ron_corner_radii(s: &str) -> CornerRadii {
     let parse_field = |field: &str| -> Option<i32> {
         let rest = find_ron_field(&clean, field)?;
         let rest = rest.trim_start_matches(['(', '[']).trim_start();
-        let num_str: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
-            .collect();
-        if let Ok(v) = num_str.parse::<f64>()
-            && v.is_finite()
-        {
-            return Some((v.round() as i32).clamp(0, 64));
-        }
-        None
+        let (v, _) = parse_leading_ron_number(rest)?;
+        Some((v.round() as i32).clamp(0, 64))
     };
 
     if let Some(v) = parse_field("radius_0") {
@@ -520,6 +541,16 @@ mod tests {
         assert_eq!(parse_ron_color("/* unclosed #ffffff"), None);
         assert_eq!(parse_ron_color("/*/ #ffffff"), None);
         assert_eq!(parse_ron_color("(red: NaN, green: 0.5, blue: inf)"), None);
+
+        // Scientific notation and slightly out-of-gamut unit floats clamp to [0, 1] -> [0, 255].
+        assert_eq!(
+            parse_ron_color("(red: 1.5e-5, green: 1.0002, blue: 5.0E-1)"),
+            Some(Rgb(0, 255, 128))
+        );
+        assert_eq!(
+            parse_ron_color("(-0.0001, 1.0001, 2e-1)"),
+            Some(Rgb(0, 255, 51))
+        );
     }
 
     #[test]

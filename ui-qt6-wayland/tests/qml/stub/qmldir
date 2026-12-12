@@ -13,7 +13,9 @@ ActionCard 1.0 ActionCard.qml
 Divider 1.0 Divider.qml
 Field 1.0 Field.qml
 FocusScroller 1.0 FocusScroller.qml
+HomePage 1.0 HomePage.qml
 IconButton 1.0 IconButton.qml
+Main 1.0 Main.qml
 Mark 1.0 Mark.qml
 PageHeader 1.0 PageHeader.qml
 PrimaryButton 1.0 PrimaryButton.qml
