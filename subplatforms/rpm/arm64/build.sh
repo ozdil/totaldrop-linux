@@ -70,7 +70,8 @@ if [ "${1:-}" = "--package-staged" ]; then
       exit 1
     }
     rpmbuild --define "_topdir $stage_root" --define "use_source_date_epoch_as_buildtime 1" \
-      --define "_buildhost reproducible" -bb "$REPO_ROOT/packaging-common/rpm/totaldrop.spec"
+      --define "clamp_mtime_to_source_date_epoch 1" --define "_buildhost reproducible" \
+      -bb "$REPO_ROOT/packaging-common/rpm/totaldrop.spec"
     cp "$stage_root"/RPMS/*/*.rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"
     (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7.aarch64.rpm" >SHA256SUMS)
     echo "packaged linux-rpm-arm64 -> $OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"

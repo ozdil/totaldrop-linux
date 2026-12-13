@@ -98,17 +98,58 @@ fn strip_kdl_comments(s: &str) -> String {
                                     }
                                 }
                             }
+                            '/' => match chars.peek() {
+                                Some('/') => {
+                                    // Line comment inside slashdash: consume up to
+                                    // `\n` without letting braces inside the comment
+                                    // alter `brace_depth`.
+                                    chars.next();
+                                    for lc in chars.by_ref() {
+                                        if lc == '\n' {
+                                            if brace_depth == 0 {
+                                                out.push('\n');
+                                            }
+                                            break;
+                                        }
+                                    }
+                                    if brace_depth == 0 {
+                                        break;
+                                    }
+                                }
+                                Some('*') => {
+                                    // Nested KDL block comment inside slashdash:
+                                    // consume without altering `brace_depth` or
+                                    // terminating on newlines/braces inside it.
+                                    chars.next();
+                                    let mut depth: usize = 1;
+                                    while let Some(bc) = chars.next() {
+                                        if bc == '/' && chars.peek() == Some(&'*') {
+                                            chars.next();
+                                            depth += 1;
+                                        } else if bc == '*' && chars.peek() == Some(&'/') {
+                                            chars.next();
+                                            depth -= 1;
+                                            if depth == 0 {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            },
                             '{' => brace_depth += 1,
                             '}' => {
                                 if brace_depth > 0 {
                                     brace_depth -= 1;
                                     if brace_depth == 0 {
+                                        out.push(' ');
                                         break;
                                     }
                                 } else {
                                     // Closing brace of an enclosing block ends
                                     // an inline slashdash node (e.g.
                                     // `window-rule { /- foo }`).
+                                    out.push(' ');
                                     out.push('}');
                                     break;
                                 }
@@ -293,6 +334,30 @@ mod tests {
         assert_eq!(
             parse_geometry_corner_radius(
                 "window-rule { /- inner { geometry-corner-radius 24 } geometry-corner-radius 12 }"
+            ),
+            Some(12)
+        );
+        // Comments nested inside slashdashed nodes must not leak commented-out
+        // tokens or swallow subsequent active rules.
+        assert_eq!(
+            parse_geometry_corner_radius("window-rule { /- /* } */ geometry-corner-radius 24 }"),
+            None
+        );
+        assert_eq!(
+            parse_geometry_corner_radius(
+                "window-rule { /- foo /* multi\nline */ geometry-corner-radius 24 }"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_geometry_corner_radius(
+                "window-rule {\n  /- foo // open {\n  geometry-corner-radius 12\n}"
+            ),
+            Some(12)
+        );
+        assert_eq!(
+            parse_geometry_corner_radius(
+                "window-rule { /- /* {{ */ foo }\nwindow-rule { geometry-corner-radius 12 }"
             ),
             Some(12)
         );

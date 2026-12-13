@@ -5,6 +5,7 @@
 # Isolated sub-platform build entry point for `linux-arch-riscv64` (ADR 0020).
 
 set -eu
+umask 022
 
 UNIT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$UNIT_DIR/../../.." && pwd)
@@ -39,6 +40,10 @@ if [ "${1:-}" = "--package-staged" ]; then
   fi
 
   # Authentic Arch Linux .pkg.tar.zst package
+  if ! command -v zstd >/dev/null 2>&1; then
+    echo "Error: zstd is required to build Arch .pkg.tar.zst packages" >&2
+    exit 1
+  fi
   pkg_dest="$stage_root/pkg"
   mkdir -p "$pkg_dest/usr/bin" "$pkg_dest/usr/share/applications" \
     "$pkg_dest/usr/share/metainfo" \
@@ -105,7 +110,8 @@ pkgarch = riscv64
 EOF_BLD
   chmod 0644 "$pkg_dest/.PKGINFO" "$pkg_dest/.BUILDINFO"
 
-  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$pkg_dest" . | zstd -T0 -19 >"$OUT_DIR/totaldrop-0.3.0-beta.7-riscv64.pkg.tar.zst"
+  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$pkg_dest" . | zstd -T1 -19 >"$stage_root/pkg.tar.zst"
+  mv -f "$stage_root/pkg.tar.zst" "$OUT_DIR/totaldrop-0.3.0-beta.7-riscv64.pkg.tar.zst"
   (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7-riscv64.pkg.tar.zst" >SHA256SUMS)
   echo "packaged linux-arch-riscv64 -> $OUT_DIR/totaldrop-0.3.0-beta.7-riscv64.pkg.tar.zst"
   exit 0

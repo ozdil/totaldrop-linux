@@ -152,12 +152,26 @@ pub fn cosmic_dir() -> Option<PathBuf> {
     host::config_dir().map(|d| d.join("cosmic"))
 }
 
-/// Strip line comments (`//...`) and block comments (`/*...*/`) from input.
+/// Strip line comments (`//...`) and block comments (`/*...*/`) from input
+/// while preserving double-quoted RON string literals (so `//` and `/*` inside
+/// strings do not truncate lines or start block comments).
 fn strip_comments(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '/' {
+        if c == '"' {
+            out.push(c);
+            while let Some(sc) = chars.next() {
+                out.push(sc);
+                if sc == '\\' {
+                    if let Some(escaped) = chars.next() {
+                        out.push(escaped);
+                    }
+                } else if sc == '"' {
+                    break;
+                }
+            }
+        } else if c == '/' {
             match chars.peek() {
                 Some('/') => {
                     // Line comment
@@ -278,14 +292,13 @@ fn parse_leading_ron_number(s: &str) -> Option<(f64, usize)> {
 fn channels_to_rgb(r: f64, g: f64, b: f64) -> Option<Rgb> {
     // COSMIC stores sRGB channels as unit floats [0.0, 1.0], occasionally
     // slightly outside [0.0, 1.0] due to Oklab/sRGB gamut conversion rounding.
-    if (-0.5..=1.5).contains(&r) && (-0.5..=1.5).contains(&g) && (-0.5..=1.5).contains(&b) {
+    if (-0.01..=1.01).contains(&r) && (-0.01..=1.01).contains(&g) && (-0.01..=1.01).contains(&b) {
         Rgb::from_unit(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0))
+    } else if (0.0..=255.0).contains(&r) && (0.0..=255.0).contains(&g) && (0.0..=255.0).contains(&b)
+    {
+        Some(Rgb(r.round() as u8, g.round() as u8, b.round() as u8))
     } else {
-        Some(Rgb(
-            (r.clamp(0.0, 255.0)).round() as u8,
-            (g.clamp(0.0, 255.0)).round() as u8,
-            (b.clamp(0.0, 255.0)).round() as u8,
-        ))
+        None
     }
 }
 
@@ -594,6 +607,45 @@ mod tests {
         assert_eq!(
             parse_ron_color("(-0.0001, 1.0001, 2e-1)"),
             Some(Rgb(0, 255, 51))
+        );
+
+        // Malformed negative or out-of-range channels must return None rather than
+        // silently falling into the 0..=255 integer scale or clamping near-black.
+        assert_eq!(
+            parse_ron_color("(red: 0.2, green: -0.1, blue: 0.8, alpha: 1.0)"),
+            None
+        );
+        assert_eq!(
+            parse_ron_color("(red: 0.2, green: -0.6, blue: 0.8, alpha: 1.0)"),
+            None
+        );
+        assert_eq!(parse_ron_color("(red: 300.0, green: 0.0, blue: 0.0)"), None);
+
+        // Double-quoted RON strings containing `//`, `/*`, or escaped quotes must
+        // not truncate lines or open block comments.
+        assert_eq!(
+            parse_ron_color(r#"(note: "https://example.com", red: 0.2, green: 0.4, blue: 0.6)"#),
+            Some(Rgb(51, 102, 153))
+        );
+        assert_eq!(
+            parse_ron_color(r#"(note: "a /* b", red: 0.2, green: 0.4, blue: 0.6)"#),
+            Some(Rgb(51, 102, 153))
+        );
+        assert_eq!(
+            parse_ron_color(r#"(note: "a \" // b", red: 0.2, green: 0.4, blue: 0.6)"#),
+            Some(Rgb(51, 102, 153))
+        );
+        assert_eq!(
+            parse_ron_bool(r#"(url: "https://example.com", is_dark: false)"#),
+            Some(false)
+        );
+        assert_eq!(
+            parse_ron_bool(r#"(note: "/*", is_dark: false)"#),
+            Some(false)
+        );
+        assert_eq!(
+            parse_ron_corner_radii(r#"(note: "a /* b", radius_s: 12)"#).radius_s,
+            12
         );
     }
 

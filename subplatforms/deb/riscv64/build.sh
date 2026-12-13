@@ -5,6 +5,7 @@
 # Isolated sub-platform build entry point for `linux-deb-riscv64` (ADR 0020).
 
 set -eu
+umask 022
 
 UNIT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$UNIT_DIR/../../.." && pwd)
@@ -82,7 +83,7 @@ Architecture: riscv64
 Maintainer: TotalDrop Contributors <hello@totaldrop.app>
 Installed-Size: ${installed_size}
 Depends: libc6, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6quickcontrols2-6, qt6-svg-plugins, qt6-wayland, xdg-desktop-portal, hicolor-icon-theme
-Recommends: qadwaitadecorations-qt6, xdg-desktop-portal
+Recommends: qadwaitadecorations-qt6
 Suggests: python3-nautilus, python3-caja
 Section: net
 Priority: optional
