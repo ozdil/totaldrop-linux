@@ -207,16 +207,6 @@ pub mod qobject {
         #[qinvokable]
         fn notify(self: &Transfer, title: &QString, body: &QString);
 
-        /// Open the received folder (or `path`) in the desktop's file manager.
-        #[qinvokable]
-        #[cxx_name = "openFolder"]
-        fn open_folder(self: &Transfer, path: &QString) -> bool;
-
-        /// Reveal `path` (or `savedTo`) in the desktop's file manager.
-        #[qinvokable]
-        #[cxx_name = "revealInFileManager"]
-        fn reveal_in_file_manager(self: &Transfer, path: &QString) -> bool;
-
         /// Files chosen in the file chooser.
         #[qsignal]
         fn picked(self: Pin<&mut Transfer>, paths: QStringList);
@@ -1073,45 +1063,6 @@ impl qobject::Transfer {
     fn notify(&self, title: &QString, body: &QString) {
         let (t, b) = (title.to_string(), body.to_string());
         RUNTIME.spawn(desktop::notify(t, b));
-    }
-
-    fn open_folder(&self, path: &QString) -> bool {
-        let p = if path.is_empty() {
-            PathBuf::from(self.saved_to.to_string())
-        } else {
-            let s = path.to_string();
-            desktop::local_file_url_to_path(&s).unwrap_or_else(|| PathBuf::from(s))
-        };
-        if p.as_os_str().is_empty() {
-            return false;
-        }
-        RUNTIME
-            .block_on(async {
-                tokio::time::timeout(std::time::Duration::from_secs(2), desktop::open_folder(&p))
-                    .await
-            })
-            .unwrap_or(false)
-    }
-
-    fn reveal_in_file_manager(&self, path: &QString) -> bool {
-        let p = if path.is_empty() {
-            PathBuf::from(self.saved_to.to_string())
-        } else {
-            let s = path.to_string();
-            desktop::local_file_url_to_path(&s).unwrap_or_else(|| PathBuf::from(s))
-        };
-        if p.as_os_str().is_empty() {
-            return false;
-        }
-        RUNTIME
-            .block_on(async {
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
-                    desktop::reveal_in_file_manager(&p),
-                )
-                .await
-            })
-            .unwrap_or(false)
     }
 }
 

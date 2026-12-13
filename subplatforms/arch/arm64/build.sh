@@ -41,28 +41,37 @@ if [ "${1:-}" = "--package-staged" ]; then
   # Authentic Arch Linux .pkg.tar.zst package
   pkg_dest="$stage_root/pkg"
   mkdir -p "$pkg_dest/usr/bin" "$pkg_dest/usr/share/applications" \
-    "$pkg_dest/usr/share/metainfo" "$pkg_dest/usr/share/icons/hicolor/scalable/apps" \
+    "$pkg_dest/usr/share/metainfo" \
+    "$pkg_dest/usr/share/icons/hicolor/scalable/apps" \
+    "$pkg_dest/usr/share/icons/hicolor/symbolic/apps" \
     "$pkg_dest/usr/share/kio/servicemenus" "$pkg_dest/usr/share/nemo/actions" \
     "$pkg_dest/usr/share/nautilus-python/extensions" \
     "$pkg_dest/usr/share/Thunar/sendto" "$pkg_dest/usr/share/file-manager/actions" \
-    "$pkg_dest/usr/share/contractor" "$pkg_dest/usr/share/caja-python/extensions"
+    "$pkg_dest/usr/share/contractor" "$pkg_dest/usr/share/caja-python/extensions" \
+    "$pkg_dest/usr/share/licenses/totaldrop"
 
   for b in totaldrop totaldrop-desktop; do
     if [ -f "$STAGE_IN/$b" ]; then
-      cp "$STAGE_IN/$b" "$pkg_dest/usr/bin/$b"
-      chmod 0755 "$pkg_dest/usr/bin/$b"
+      install -m 0755 "$STAGE_IN/$b" "$pkg_dest/usr/bin/$b"
     fi
   done
-  cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.desktop" "$pkg_dest/usr/share/applications/"
-  cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.metainfo.xml" "$pkg_dest/usr/share/metainfo/"
-  cp "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.svg" "$pkg_dest/usr/share/icons/hicolor/scalable/apps/"
-  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.send.desktop" "$pkg_dest/usr/share/kio/servicemenus/" 2>/dev/null || true
-  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.nemo_action" "$pkg_dest/usr/share/nemo/actions/" 2>/dev/null || true
-  cp "$REPO_ROOT/packaging-common/linux/file-managers/totaldrop_nautilus.py" "$pkg_dest/usr/share/nautilus-python/extensions/" 2>/dev/null || true
-  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.thunar-sendto.desktop" "$pkg_dest/usr/share/Thunar/sendto/" 2>/dev/null || true
-  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.pcmanfm-action.desktop" "$pkg_dest/usr/share/file-manager/actions/" 2>/dev/null || true
-  cp "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.contract" "$pkg_dest/usr/share/contractor/" 2>/dev/null || true
-  cp "$REPO_ROOT/packaging-common/linux/file-managers/totaldrop_caja.py" "$pkg_dest/usr/share/caja-python/extensions/" 2>/dev/null || true
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.desktop" "$pkg_dest/usr/share/applications/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.metainfo.xml" "$pkg_dest/usr/share/metainfo/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop.svg" "$pkg_dest/usr/share/icons/hicolor/scalable/apps/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/app.totaldrop.TotalDrop-symbolic.svg" "$pkg_dest/usr/share/icons/hicolor/symbolic/apps/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.send.desktop" "$pkg_dest/usr/share/kio/servicemenus/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.nemo_action" "$pkg_dest/usr/share/nemo/actions/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/file-managers/totaldrop_nautilus.py" "$pkg_dest/usr/share/nautilus-python/extensions/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.thunar-sendto.desktop" "$pkg_dest/usr/share/Thunar/sendto/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.pcmanfm-action.desktop" "$pkg_dest/usr/share/file-manager/actions/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/file-managers/app.totaldrop.TotalDrop.contract" "$pkg_dest/usr/share/contractor/"
+  install -m 0644 "$REPO_ROOT/packaging-common/linux/file-managers/totaldrop_caja.py" "$pkg_dest/usr/share/caja-python/extensions/"
+  for lic in GPL-3.0-or-later.txt MIT.txt Apache-2.0.txt; do
+    install -m 0644 "$REPO_ROOT/LICENSES/$lic" "$pkg_dest/usr/share/licenses/totaldrop/$lic"
+  done
+  install -m 0644 "$REPO_ROOT/LICENSING.md" "$pkg_dest/usr/share/licenses/totaldrop/LICENSING.md"
+
+  pkg_size=$(find "$pkg_dest" -type f -exec stat -c '%s' {} + | awk '{s += $1} END {print s + 0}')
 
   cat >"$pkg_dest/.PKGINFO" <<EOF_PKG
 pkgname = totaldrop
@@ -72,7 +81,7 @@ pkgdesc = Send files straight to another device, end-to-end encrypted
 url = https://totaldrop.app
 builddate = ${SOURCE_DATE_EPOCH:-1760000000}
 packager = TotalDrop Contributors <hello@totaldrop.app>
-size = 12000000
+size = ${pkg_size}
 arch = aarch64
 license = GPL-3.0-or-later
 license = MIT OR Apache-2.0
@@ -94,6 +103,7 @@ pkgname = totaldrop
 pkgver = 0.3.0_beta.7-1
 pkgarch = aarch64
 EOF_BLD
+  chmod 0644 "$pkg_dest/.PKGINFO" "$pkg_dest/.BUILDINFO"
 
   tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$pkg_dest" . | zstd -T0 -19 >"$OUT_DIR/totaldrop-0.3.0-beta.7-aarch64.pkg.tar.zst"
   (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7-aarch64.pkg.tar.zst" >SHA256SUMS)

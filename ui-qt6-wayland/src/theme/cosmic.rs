@@ -170,15 +170,23 @@ fn strip_comments(s: &str) -> String {
                     }
                 }
                 Some('*') => {
-                    // Block comment
+                    // Nested RON block comment; emit a single space so adjacent
+                    // tokens are never concatenated.
                     chars.next();
-                    let mut prev = ' ';
-                    for next_c in chars.by_ref() {
-                        if prev == '*' && next_c == '/' {
-                            break;
+                    let mut depth: usize = 1;
+                    while let Some(next_c) = chars.next() {
+                        if next_c == '/' && chars.peek() == Some(&'*') {
+                            chars.next();
+                            depth += 1;
+                        } else if next_c == '*' && chars.peek() == Some(&'/') {
+                            chars.next();
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
                         }
-                        prev = next_c;
                     }
+                    out.push(' ');
                 }
                 _ => out.push(c),
             }
@@ -314,6 +322,14 @@ pub fn parse_ron_color(s: &str) -> Option<Rgb> {
 
     if let (Some(r), Some(g), Some(b)) = (r_opt, g_opt, b_opt) {
         return channels_to_rgb(r, g, b);
+    }
+
+    // Named RON structs must not fall back to positional tuple parsing,
+    // otherwise a malformed channel alongside `alpha` (e.g.
+    // `(red: 0.2, green: NaN, blue: 0.8, alpha: 1.0)`) would silently
+    // substitute `alpha` for a colour channel.
+    if clean.contains(':') {
+        return None;
     }
 
     // Try positional tuple: `(r, g, b)`
@@ -541,6 +557,34 @@ mod tests {
         assert_eq!(parse_ron_color("/* unclosed #ffffff"), None);
         assert_eq!(parse_ron_color("/*/ #ffffff"), None);
         assert_eq!(parse_ron_color("(red: NaN, green: 0.5, blue: inf)"), None);
+        // Malformed named RON structs with `alpha` must not fall back to positional parsing.
+        assert_eq!(
+            parse_ron_color("(red: 0.2, green: NaN, blue: 0.8, alpha: 1.0)"),
+            None
+        );
+        assert_eq!(parse_ron_color("(r: 10, g: inf, b: 30, a: 255)"), None);
+        assert_eq!(parse_ron_color("(red: 0.2, blue: 0.8, alpha: 1.0)"), None);
+
+        // Block comments separate adjacent tokens and honour RON nesting.
+        assert_eq!(
+            parse_ron_color("(0.2/*c*/0.4/*c*/0.8)"),
+            Some(Rgb(51, 102, 204))
+        );
+        assert_eq!(
+            parse_ron_color("(red/*c*/: 0.2, green: 0.5, blue: 0.8)"),
+            Some(Rgb(51, 128, 204))
+        );
+        assert_eq!(parse_ron_bool("true/*c*/false"), Some(true));
+        assert_eq!(
+            parse_ron_bool("/* outer /* inner */ still outer */ false"),
+            Some(false)
+        );
+        assert_eq!(parse_ron_bool("/* outer /* inner */ true */"), None);
+        assert_eq!(parse_ron_bool("/* unclosed /* inner */ true"), None);
+        assert_eq!(
+            parse_ron_color("/* outer /* inner */ */ (0.0, 1.0, 0.0)"),
+            Some(Rgb(0, 255, 0))
+        );
 
         // Scientific notation and slightly out-of-gamut unit floats clamp to [0, 1] -> [0, 255].
         assert_eq!(

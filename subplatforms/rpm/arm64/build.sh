@@ -51,6 +51,24 @@ if [ "${1:-}" = "--package-staged" ]; then
 
   # Native rpmbuild
   if command -v rpmbuild >/dev/null 2>&1; then
+    host_arch=$(uname -m)
+    if [ "$host_arch" != "aarch64" ]; then
+      echo "Error: Native rpmbuild on $host_arch cannot build aarch64 RPM; use a container engine (docker/podman) or a native aarch64 host" >&2
+      exit 1
+    fi
+    ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO_ROOT/ui-qt6-wayland/Cargo.toml" | head -n 1)
+    src="totaldrop-linux-v$ver"
+    mkdir -p "$stage_root/SOURCES" "$stage_root/BUILD" "$stage_root/RPMS" "$stage_root/SPECS" "$stage_root/SRPMS"
+    tar -C "$REPO_ROOT" --exclude=./target --exclude=./dist --exclude=./.git --exclude=./app/build \
+      --exclude=./app/.dart_tool --exclude=./app/android --exclude=./app/ios --exclude=./site \
+      --exclude=./fuzz/target --exclude=./.flatpak-builder --exclude=./flatpak-build \
+      --exclude=./flatpak-repo \
+      --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner \
+      --mode=u+rwX,go=rX --transform "s,^\.,$src," -cf - . | gzip -n >"$stage_root/SOURCES/$src.tar.gz"
+    [ -s "$stage_root/SOURCES/$src.tar.gz" ] || {
+      echo "Error: failed to stage $stage_root/SOURCES/$src.tar.gz for rpmbuild" >&2
+      exit 1
+    }
     rpmbuild --define "_topdir $stage_root" --define "use_source_date_epoch_as_buildtime 1" \
       --define "_buildhost reproducible" -bb "$REPO_ROOT/packaging-common/rpm/totaldrop.spec"
     cp "$stage_root"/RPMS/*/*.rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.aarch64.rpm"

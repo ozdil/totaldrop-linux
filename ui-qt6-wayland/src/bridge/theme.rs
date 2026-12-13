@@ -221,9 +221,9 @@ impl cxx_qt::Initialize for qobject::SystemTheme {
             });
         }
 
-        // Niri: geometry-corner-radius live watching.
+        // Niri: geometry-corner-radius live watching (works inside Flatpak and
+        // Snap via the read-only `niri` config mount).
         if niri::running()
-            && !crate::theme::host::sandboxed()
             && let Some(cfg) = niri::config_path()
         {
             let (s, t) = (shared.clone(), thread.clone());

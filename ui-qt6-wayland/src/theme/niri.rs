@@ -99,9 +99,17 @@ fn strip_kdl_comments(s: &str) -> String {
                                 }
                             }
                             '{' => brace_depth += 1,
-                            '}' if brace_depth > 0 => {
-                                brace_depth -= 1;
-                                if brace_depth == 0 {
+                            '}' => {
+                                if brace_depth > 0 {
+                                    brace_depth -= 1;
+                                    if brace_depth == 0 {
+                                        break;
+                                    }
+                                } else {
+                                    // Closing brace of an enclosing block ends
+                                    // an inline slashdash node (e.g.
+                                    // `window-rule { /- foo }`).
+                                    out.push('}');
                                     break;
                                 }
                             }
@@ -264,5 +272,29 @@ mod tests {
 
         let glob_before_radius = "spawn-at-startup \"/tmp/*\"\ngeometry-corner-radius 15\n";
         assert_eq!(parse_geometry_corner_radius(glob_before_radius), Some(15));
+    }
+
+    #[test]
+    fn inline_slashdash_does_not_swallow_enclosing_brace() {
+        assert_eq!(
+            parse_geometry_corner_radius("window-rule { /- foo } geometry-corner-radius 14"),
+            Some(14)
+        );
+        assert_eq!(
+            parse_geometry_corner_radius(
+                "window-rule { /- geometry-corner-radius 24 } window-rule { geometry-corner-radius 10 }"
+            ),
+            Some(10)
+        );
+        assert_eq!(
+            parse_geometry_corner_radius("window-rule { /- geometry-corner-radius 24 }"),
+            None
+        );
+        assert_eq!(
+            parse_geometry_corner_radius(
+                "window-rule { /- inner { geometry-corner-radius 24 } geometry-corner-radius 12 }"
+            ),
+            Some(12)
+        );
     }
 }

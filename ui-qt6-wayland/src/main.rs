@@ -39,17 +39,7 @@ const QML_DIRS: [&str; 10] = [
     "/usr/lib/loongarch64-linux-gnu/qt6/qml",
 ];
 
-/// Known locations for Wayland client window decoration plugins.
-const WAYLAND_DECORATION_DIRS: [&str; 6] = [
-    "/usr/lib/x86_64-linux-gnu/qt6/plugins/wayland-decoration-client",
-    "/usr/lib/aarch64-linux-gnu/qt6/plugins/wayland-decoration-client",
-    "/usr/lib64/qt6/plugins/wayland-decoration-client",
-    "/usr/lib/qt6/plugins/wayland-decoration-client",
-    "/app/lib/qt6/plugins/wayland-decoration-client", // Flatpak
-    "/usr/lib/plugins/wayland-decoration-client",
-];
-
-/// Known locations for Qt 6 platform theme plugins.
+/// Known locations for Qt 6 plugins (platform themes, Wayland decorations).
 const QT_PLUGIN_DIRS: [&str; 11] = [
     "/usr/lib/x86_64-linux-gnu/qt6/plugins",
     "/usr/lib/aarch64-linux-gnu/qt6/plugins",
@@ -92,9 +82,12 @@ fn has_wayland_decoration(filename: &str) -> bool {
             }
         }
     }
-    WAYLAND_DECORATION_DIRS
-        .iter()
-        .any(|d| std::path::Path::new(d).join(filename).is_file())
+    QT_PLUGIN_DIRS.iter().any(|d| {
+        std::path::Path::new(d)
+            .join("wayland-decoration-client")
+            .join(filename)
+            .is_file()
+    })
 }
 
 fn has_gtk3_platformtheme() -> bool {

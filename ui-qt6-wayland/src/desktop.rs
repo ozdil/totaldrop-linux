@@ -328,65 +328,6 @@ pub async fn notify(title: String, body: String) {
     }
 }
 
-/// Reveal `path` in the desktop's file manager or open the folder containing it.
-///
-/// In Flatpak/Snap sandboxes, calls `ashpd::desktop::open_uri::OpenDirectoryRequest`
-/// passing an open file descriptor.
-/// On the host, invokes `org.freedesktop.FileManager1.ShowItems` via D-Bus.
-/// Returns `true` if opened via sandbox portal or host D-Bus, `false` otherwise.
-pub async fn reveal_in_file_manager(path: &Path) -> bool {
-    let abs_path = if path.is_absolute() {
-        path.to_path_buf()
-    } else if let Ok(abs) = std::path::absolute(path) {
-        abs
-    } else {
-        path.to_path_buf()
-    };
-
-    if crate::theme::host::sandboxed() {
-        let dir_to_open = if abs_path.is_dir() {
-            abs_path.clone()
-        } else {
-            abs_path
-                .parent()
-                .map(|p| p.to_path_buf())
-                .unwrap_or_else(|| abs_path.clone())
-        };
-
-        if let Ok(file) = std::fs::File::open(&dir_to_open) {
-            use ashpd::desktop::open_uri::OpenDirectoryRequest;
-            if OpenDirectoryRequest::default().send(&file).await.is_ok() {
-                return true;
-            }
-        }
-    } else if let Ok(conn) = zbus::Connection::session().await {
-        let uri = file_url(&abs_path);
-        if !uri.is_empty() {
-            let uris = vec![uri.as_str()];
-            let res = conn
-                .call_method(
-                    Some("org.freedesktop.FileManager1"),
-                    "/org/freedesktop/FileManager1",
-                    Some("org.freedesktop.FileManager1"),
-                    "ShowItems",
-                    &(uris, ""),
-                )
-                .await;
-            if res.is_ok() {
-                return true;
-            }
-        }
-    }
-
-    false
-}
-
-/// Open folder in file manager, using sandbox portal or host D-Bus ShowItems.
-/// Returns `true` if opened via sandbox portal or host D-Bus, `false` otherwise.
-pub async fn open_folder(path: &Path) -> bool {
-    reveal_in_file_manager(path).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

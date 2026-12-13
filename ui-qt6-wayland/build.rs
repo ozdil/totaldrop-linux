@@ -174,6 +174,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-env-changed=QMAKE");
     println!("cargo::rerun-if-env-changed=WAYLAND_SCANNER");
     println!("cargo::rerun-if-env-changed=PKG_CONFIG");
+    println!("cargo::rerun-if-env-changed=PKG_CONFIG_ALLOW_CROSS");
     println!("cargo::rerun-if-env-changed=PKG_CONFIG_PATH");
     println!("cargo::rerun-if-env-changed=PKG_CONFIG_LIBDIR");
     println!("cargo::rerun-if-changed=src/bridge/wayland_parent.h");
@@ -253,8 +254,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         builder = builder.include_dir(qpa_dir);
     }
 
-    #[cfg(target_os = "linux")]
-    let xcb_lib_dirs: Vec<String> = {
+    let target_is_linux = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
+    let xcb_lib_dirs: Vec<String> = if target_is_linux {
         match pkg_config_flags("xcb", "--cflags-only-I", "-I") {
             Ok(dirs) => extra_include_dirs.extend(dirs),
             Err(msg) => {
@@ -269,6 +270,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 std::process::exit(1);
             }
         }
+    } else {
+        Vec::new()
     };
 
     if !extra_include_dirs.is_empty() {
@@ -285,12 +288,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     builder.build();
 
-    #[cfg(target_os = "linux")]
-    {
+    if target_is_linux {
         for dir in xcb_lib_dirs {
-            println!("cargo:rustc-link-search=native={dir}");
+            println!("cargo::rustc-link-search=native={dir}");
         }
-        println!("cargo:rustc-link-lib=xcb");
+        println!("cargo::rustc-link-lib=xcb");
     }
 
     for flag in wayland_libs {
