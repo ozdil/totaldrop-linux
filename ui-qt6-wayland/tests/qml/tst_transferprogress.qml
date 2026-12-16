@@ -5,11 +5,11 @@ import QtQuick
 import QtTest
 import app.totaldrop
 
-// Progress bar and Kose mark invariants:
+// Progress bar and Beam Drop mark (ADR 0030) invariants:
 // - Zero total never produces NaN (fraction stays 0)
 // - 999,999 / 1,000,000 floor-rounds to 99% (never premature 100%)
 // - done > total clamps cleanly to 1.0
-// - Theme.reducedMotion pauses Mark animation and resets angle to 0
+// - Theme.reducedMotion pauses Mark animation and resets offset to 0
 Item {
     id: root
     width: 480
@@ -62,7 +62,7 @@ Item {
             const queue = [rootItem]
             while (queue.length > 0) {
                 const node = queue.shift()
-                if (node.sending !== undefined && node.moving !== undefined && node.angle !== undefined) {
+                if (node.sending !== undefined && node.moving !== undefined && node.offset !== undefined) {
                     return node
                 }
                 if (node.children) {
@@ -110,7 +110,7 @@ Item {
 
             Theme.reducedMotion = true
             compare(mark.moving, false)
-            compare(mark.angle, 0)
+            compare(mark.offset, 0)
         }
     }
 }

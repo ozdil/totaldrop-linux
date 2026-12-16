@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 The TotalDrop Contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Desktop metadata, Kose SVG icon, and 16-subplatform Node 24 workflow verifier for totaldrop-linux.
+"""Desktop metadata, Beam Drop SVG icon, and 16-subplatform Node 24 workflow verifier for totaldrop-linux.
 
 Validates:
   - `ui-qt6-wayland/Cargo.toml` version parity across all 16 `subplatforms/*/*/RECIPE.toml`
@@ -13,8 +13,7 @@ Validates:
     desktop actions, `MimeType=x-scheme-handler/totaldrop;`, `StartupWMClass`)
   - `packaging-common/linux/app.totaldrop.TotalDrop.metainfo.xml` (valid XML,
     35-language `<summary>` & `<description>`, latest `<release>` matching Cargo version)
-  - Canonical Kose SVG icon geometry (`M55 15H97V57A42 42 0 1 1 55 15Z`, ADR 0012)
-    in both full-color and symbolic Linux icons
+  - Canonical Beam Drop SVG icon geometry (ADR 0030) in both full-color and symbolic Linux icons
   - Nemo and Dolphin file-manager action definitions
 """
 
@@ -29,7 +28,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 EXPECTED_UPLOAD_ARTIFACT_PIN = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 EXPECTED_ATTEST_PIN = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
-KOSE_PATH_DATA = "M55 15H97V57A42 42 0 1 1 55 15Z"
+BEAM_DROP_PATH_DATA = (
+    "M56.00 13.00L77.39 34.39L28.12 83.66A35.00 35.00 0 0 1 31.25 37.75Z"
+    "M83.88 41.34A35.00 35.00 0 0 1 34.84 90.38Z"
+)
 EXPECTED_L10N_LOCALES = 35
 EXPECTED_UNITS = 16
 
@@ -122,7 +124,7 @@ def main() -> int:
     if latest_rel != tilde_version:
         fail(f"{meta_path.name}: latest release {latest_rel!r} != {tilde_version!r}")
 
-    # 5. Verify canonical Kose SVG icon geometry (ADR 0012)
+    # 5. Verify canonical Beam Drop SVG icon geometry (ADR 0030)
     for svg_rel in (
         "packaging-common/linux/app.totaldrop.TotalDrop.svg",
         "packaging-common/linux/app.totaldrop.TotalDrop-symbolic.svg",
@@ -130,8 +132,8 @@ def main() -> int:
         svg_path = REPO_ROOT / svg_rel
         svg_root = ET.parse(svg_path).getroot()
         paths = [el.attrib.get("d", "") for el in svg_root.iter() if el.tag.endswith("path")]
-        if KOSE_PATH_DATA not in paths:
-            fail(f"{svg_rel}: missing canonical Kose path {KOSE_PATH_DATA!r}")
+        if BEAM_DROP_PATH_DATA not in paths:
+            fail(f"{svg_rel}: missing canonical Beam Drop path {BEAM_DROP_PATH_DATA!r}")
 
     # 6. Verify Nemo & Dolphin file-manager actions exist and invoke totaldrop-desktop
     for fm_rel in (
@@ -147,7 +149,7 @@ def main() -> int:
     print(
         f"linux desktop assets & subplatforms OK: version={app_version} "
         f"(metainfo={tilde_version}), 16 Node 24 pkg workflows aligned, "
-        f"35-language desktop/AppStream & Kose SVGs verified."
+        f"35-language desktop/AppStream & Beam Drop SVGs verified."
     )
     return 0
 
