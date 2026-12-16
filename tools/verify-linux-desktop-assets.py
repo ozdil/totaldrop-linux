@@ -7,8 +7,9 @@
 Validates:
   - `ui-qt6-wayland/Cargo.toml` version parity across all 16 `subplatforms/*/*/RECIPE.toml`
     and all 16 `.github/workflows/pkg-*.yml` workflows
-  - Node 24 GitHub Action SHA pins (`actions/upload-artifact` v7.0.2 and
-    `actions/attest-build-provenance` v4.2.2) across all 16 packaging workflows
+  - Node 24 GitHub Action SHA pin (`actions/upload-artifact` v7.0.2) across all
+    16 packaging workflows (Sigstore attestation stays disabled until compiled
+    binaries replace metadata-only staged tarballs)
   - `packaging-common/linux/app.totaldrop.TotalDrop.desktop` (35-language parity,
     desktop actions, `MimeType=x-scheme-handler/totaldrop;`, `StartupWMClass`)
   - `packaging-common/linux/app.totaldrop.TotalDrop.metainfo.xml` (valid XML,
@@ -28,7 +29,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 EXPECTED_UPLOAD_ARTIFACT_PIN = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-EXPECTED_ATTEST_PIN = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
 KOSE_PATH_DATA = "M55 15H97V57A42 42 0 1 1 55 15Z"
 EXPECTED_L10N_LOCALES = 35
 EXPECTED_UNITS = 16
@@ -73,8 +73,6 @@ def main() -> int:
             fail(f"{wf_rel}: missing artifact_name {data['artifact_name']!r}")
         if EXPECTED_UPLOAD_ARTIFACT_PIN not in wf_text:
             fail(f"{wf_rel}: expected Node 24 upload-artifact v7.0.2 pin")
-        if EXPECTED_ATTEST_PIN not in wf_text:
-            fail(f"{wf_rel}: expected Node 24 attest-build-provenance v4.2.2 pin")
 
     # 3. Verify Freedesktop .desktop entry
     desktop_path = REPO_ROOT / "packaging-common/linux/app.totaldrop.TotalDrop.desktop"
