@@ -139,6 +139,20 @@ awk -v sum="$source_sha256" -v pv="$pkgver" '
     print "arch=(\047x86_64\047 \047aarch64\047)"
     next
   }
+  in_placeholder {
+    if ($0 == "fi") {
+      in_placeholder = 0
+      n_sum++
+      print "sha256sums=(\047" sum "\047)"
+    }
+    next
+  }
+  /^# Fail closed unless a verified 64-hex SHA-256 digest is pinned/ { next }
+  /^# \(e\.g\. `updpkgsums` on the release tag\) or supplied via TOTALDROP_SOURCE_SHA256\./ { next }
+  /^if \[\[ "\$\{TOTALDROP_SOURCE_SHA256:-\}"/ {
+    in_placeholder = 1
+    next
+  }
   /^sha256sums=\(\047SKIP\047\)$/ {
     n_sum++
     print "sha256sums=(\047" sum "\047)"
@@ -152,14 +166,15 @@ awk -v sum="$source_sha256" -v pv="$pkgver" '
     print
   }
   END {
-    if (n_pv != 1 || n_arch != 1 || n_sum != 1) exit 1
+    if (in_placeholder || n_pv != 1 || n_arch != 1 || n_sum != 1) exit 1
   }
 ' "$pkgbuild" > "$pkg_dir/PKGBUILD" || \
-  die "$pkgbuild: expected exactly one pkgver=, arch=(...), and sha256sums=('SKIP') line"
+  die "$pkgbuild: expected exactly one pkgver=, arch=(...), and sha256sums placeholder block or sha256sums=('SKIP') line"
 
 # Enforce omacom/omarchy-pkgs recipe-hygiene invariants locally.
-if grep -Eq "^sha256sums=.*SKIP" "$pkg_dir/PKGBUILD"; then
-  die "generated PKGBUILD still contains SKIP"
+if grep -Eq "^sha256sums=.*(SKIP|0000000000000000000000000000000000000000000000000000000000000000)" "$pkg_dir/PKGBUILD" ||
+   grep -qF "TOTALDROP_SOURCE_SHA256" "$pkg_dir/PKGBUILD"; then
+  die "generated PKGBUILD still contains an unpinned placeholder checksum"
 fi
 if grep -Eq '\$(\{startdir([^A-Za-z0-9_]|$)|startdir([^A-Za-z0-9_]|$))' "$pkg_dir/PKGBUILD"; then
   die "generated PKGBUILD contains forbidden \$startdir reference"

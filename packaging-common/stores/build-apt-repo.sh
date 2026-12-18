@@ -260,7 +260,7 @@ atomic_install() {
   stage=$(mktemp "$(dirname -- "$dst")/.tmp.XXXXXX")
   cp -- "$src" "$stage"
   chmod 644 "$stage"
-  mv -f -- "$stage" "$dst"
+  mv -fT -- "$stage" "$dst"
 }
 
 if [ -n "$gpg_key" ]; then

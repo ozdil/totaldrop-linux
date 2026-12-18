@@ -85,7 +85,11 @@ cat > "$stub_empty/docker" <<'EOF'
 #!/bin/sh
 exit 1
 EOF
-chmod +x "$stub_empty/docker"
+cat > "$stub_empty/id" <<'EOF'
+#!/bin/sh
+echo 0
+EOF
+chmod +x "$stub_empty/docker" "$stub_empty/id"
 if PATH="$stub_empty:$PATH" sh "$prep" --pkgbuild "$tmp/stable.PKGBUILD" --tag "linux-v1.0.0" \
   --source-sha256 "$src_sha" --out "$tmp/out-default-fail" > "$tmp/out" 2>&1; then
   fail_msg "default validation without --no-check" "unexpectedly skipped validation"
@@ -97,6 +101,10 @@ fi
 
 stub_local="$tmp/stub-local-arch"
 mkdir -p "$stub_local"
+cat > "$stub_local/id" <<'EOF'
+#!/bin/sh
+echo 1000
+EOF
 cat > "$stub_local/makepkg" <<'EOF'
 #!/bin/sh
 [ "$1" = "--printsrcinfo" ] && echo "pkgbase = totaldrop" && exit 0
@@ -106,7 +114,7 @@ cat > "$stub_local/namcap" <<'EOF'
 #!/bin/sh
 exit 0
 EOF
-chmod +x "$stub_local/makepkg" "$stub_local/namcap"
+chmod +x "$stub_local/id" "$stub_local/makepkg" "$stub_local/namcap"
 if PATH="$stub_local:$PATH" sh "$prep" --pkgbuild "$tmp/stable.PKGBUILD" --tag "linux-v1.0.0" \
   --source-sha256 "$src_sha" --out "$tmp/out-default-local" > "$tmp/out" 2>&1; then
   pass_msg "default validation runs local makepkg --printsrcinfo and namcap when available"

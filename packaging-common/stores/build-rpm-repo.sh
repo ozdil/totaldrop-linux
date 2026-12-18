@@ -178,7 +178,7 @@ atomic_install() {
   stage=$(mktemp "$(dirname -- "$dst")/.tmp.XXXXXX")
   cp -- "$src" "$stage"
   chmod 644 "$stage"
-  mv -f -- "$stage" "$dst"
+  mv -fT -- "$stage" "$dst"
 }
 
 # Clear previous distro outputs so stale RPMs never leak into repodata.
