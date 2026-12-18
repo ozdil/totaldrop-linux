@@ -115,8 +115,12 @@ Whenever a `linux-v*` GitHub Release is published (or triggered manually via
   only in the protected `linux-release` environment) and Cloudflare R2 bucket
   backing `https://pkg.totaldrop.app/` (ADR 0003).
 - Run `packaging-common/stores/build-apt-repo.sh --debs ... --out dist/apt --gpg-key <fpr>`,
-  `packaging-common/stores/build-rpm-repo.sh --rpms ... --distro fedora|opensuse --out dist/rpm --gpg-key <fpr>`,
-  and `packaging-common/stores/build-arch-repo.sh --pkgs ... --out dist/arch --gpg-key <fpr>`.
+  `packaging-common/stores/build-rpm-repo.sh --rpms ... --distro fedora --out dist/rpm --gpg-key <fpr>`
+  (substitute `--distro opensuse` for openSUSE), and
+  `packaging-common/stores/build-arch-repo.sh --pkgs ... --out dist/arch --gpg-key <fpr>`.
+- Upload each complete generated repository tree (`dist/apt/`, `dist/rpm/`, and
+  `dist/arch/` — including packages, signed indexes, and repodata) to its
+  corresponding `https://pkg.totaldrop.app/{apt,rpm,arch}/` prefix.
 - Publish `totaldrop-archive-keyring.gpg` + `totaldrop.sources` (DEB822,
   `Signed-By`) for APT, `RPM-GPG-KEY-totaldrop` + `totaldrop-{fedora,opensuse}.repo`
   (`gpgcheck=1`, `repo_gpgcheck=1`) for DNF and Zypper, and

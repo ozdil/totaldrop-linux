@@ -314,7 +314,23 @@ src_out="$out_dir/totaldrop/PKGBUILD"
 
 # Stamp real source tarball SHA-256 into totaldrop/PKGBUILD and align the
 # staged release archive URL and extracted directory with totaldrop-linux.
+# Accepts either the fail-closed TOTALDROP_SOURCE_SHA256 conditional block
+# (current packaging-common/arch/PKGBUILD) or a legacy sha256sums=('SKIP') line.
 awk -v sum="$source_sha256" '
+  in_placeholder {
+    if ($0 == "fi") {
+      in_placeholder = 0
+      n++
+      print "sha256sums=(\047" sum "\047)"
+    }
+    next
+  }
+  /^# Fail closed unless a verified 64-hex SHA-256 digest is pinned/ { next }
+  /^# \(e\.g\. `updpkgsums` on the release tag\) or supplied via TOTALDROP_SOURCE_SHA256\./ { next }
+  /^if \[\[ "\$\{TOTALDROP_SOURCE_SHA256:-\}"/ {
+    in_placeholder = 1
+    next
+  }
   /^sha256sums=\(\047SKIP\047\)$/ {
     n++
     print "sha256sums=(\047" sum "\047)"
@@ -327,11 +343,12 @@ awk -v sum="$source_sha256" '
          "$srcdir/totaldrop-linux-linux-v$_ver")
     print
   }
-  END { if (n != 1) exit 1 }
-' "$pkgbuild" > "$src_out" || die "$pkgbuild: expected exactly one sha256sums=('SKIP') line"
+  END { if (in_placeholder || n != 1) exit 1 }
+' "$pkgbuild" > "$src_out" || die "$pkgbuild: expected exactly one sha256sums placeholder block or sha256sums=('SKIP') line"
 
-if grep -Eq "^sha256sums=.*SKIP" "$src_out"; then
-  die "generated $src_out still contains SKIP"
+if grep -Eq "^sha256sums=.*(SKIP|0000000000000000000000000000000000000000000000000000000000000000)" "$src_out" ||
+   grep -qF "TOTALDROP_SOURCE_SHA256" "$src_out"; then
+  die "generated $src_out still contains an unpinned placeholder checksum"
 fi
 
 if [ "$want_bin" -eq 1 ]; then

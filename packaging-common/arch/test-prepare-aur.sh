@@ -170,10 +170,30 @@ EOF
 expect_fail "multiple Arch packages in SHA256SUMS" "multiple x86_64 Arch packages" \
   --tag "linux-v$ver" --source-sha256 "$src_sha" --sha256sums "$tmp/two-arch.sums" --out "$tmp/e13" --no-srcinfo
 
-# Broken source PKGBUILD missing sha256sums=('SKIP').
-sed "s/^sha256sums=('SKIP')$/sha256sums=('deadbeef')/" "$real_pb" > "$tmp/no-skip.PKGBUILD"
-expect_fail "source PKGBUILD without SKIP placeholder" "expected exactly one sha256sums" \
-  --pkgbuild "$tmp/no-skip.PKGBUILD" --tag "linux-v$ver" --source-sha256 "$src_sha" --out "$tmp/e14" --no-srcinfo
+# Broken source PKGBUILD missing sha256sums placeholder block / SKIP.
+awk '
+  in_ph { if ($0 == "fi") { in_ph = 0; print "sha256sums=(\047deadbeef\047)" }; next }
+  /^if \[\[ "\$\{TOTALDROP_SOURCE_SHA256:-\}"/ { in_ph = 1; next }
+  /^sha256sums=\(\047SKIP\047\)$/ { print "sha256sums=(\047deadbeef\047)"; next }
+  { print }
+' "$real_pb" > "$tmp/no-placeholder.PKGBUILD"
+expect_fail "source PKGBUILD without checksum placeholder" "expected exactly one sha256sums" \
+  --pkgbuild "$tmp/no-placeholder.PKGBUILD" --tag "linux-v$ver" --source-sha256 "$src_sha" --out "$tmp/e14" --no-srcinfo
+
+# Legacy sha256sums=('SKIP') fixture still stages cleanly.
+awk '
+  in_ph { if ($0 == "fi") { in_ph = 0; print "sha256sums=(\047SKIP\047)" }; next }
+  /^if \[\[ "\$\{TOTALDROP_SOURCE_SHA256:-\}"/ { in_ph = 1; next }
+  { print }
+' "$real_pb" > "$tmp/legacy-skip.PKGBUILD"
+if sh "$prep" --pkgbuild "$tmp/legacy-skip.PKGBUILD" --tag "linux-v$ver" --source-sha256 "$src_sha" --out "$tmp/out-legacy" --no-srcinfo > "$tmp/out" 2>&1 &&
+   grep -qxF "sha256sums=('$src_sha')" "$tmp/out-legacy/totaldrop/PKGBUILD" &&
+   ! grep -qF "SKIP" "$tmp/out-legacy/totaldrop/PKGBUILD"; then
+  pass_msg "legacy SKIP PKGBUILD fixture stages cleanly"
+else
+  fail_msg "legacy SKIP PKGBUILD fixture" "unexpected failure"
+  sed 's/^/     /' "$tmp/out"
+fi
 
 # 7. Multi-arch 4-arch SHA256SUMS (x86_64, aarch64, armv7h, riscv64).
 arm64_sha=3333333333333333333333333333333333333333333333333333333333333333
