@@ -214,4 +214,17 @@ EOF
 expect_fail "mismatched Arch pkgrel across architectures" "mismatched Arch pkgrel" \
   --tag "linux-v$ver" --source-sha256 "$src_sha" --sha256sums "$tmp/mismatch-rel.sums" --out "$tmp/e15" --no-srcinfo
 
+# 9. Source-only rerun into an existing --out removes stale totaldrop-bin output.
+if sh "$prep" --tag "linux-v$ver" --source-sha256 "$src_sha" \
+  --out "$out_multi" --no-srcinfo > "$tmp/out" 2>&1; then
+  if [ -f "$out_multi/totaldrop/PKGBUILD" ] && [ ! -e "$out_multi/totaldrop-bin" ]; then
+    pass_msg "source-only rerun removes stale totaldrop-bin output"
+  else
+    fail_msg "source-only rerun cleanup" "stale totaldrop-bin directory remained"
+  fi
+else
+  fail_msg "source-only rerun cleanup" "command failed"
+  sed 's/^/     /' "$tmp/out"
+fi
+
 exit "$failed"

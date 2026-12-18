@@ -26,13 +26,14 @@ finish-args:
   # Desktop notifications when a transfer ends (ui-qt6-wayland/src/desktop.rs).
   - --talk-name=org.freedesktop.Notifications
   # The desktop's theme, read only (ui-qt6-wayland/src/theme): Plasma's
-  # kdeglobals, Omarchy's theme folder, the person's GTK settings and themes,
-  # and Hyprland's configuration files (never xdg-run/hypr, whose control
-  # socket permits connect()/write() even under :ro). Flathub's linter calls
-  # the GTK and Omarchy ones unnecessary, because GTK apps theme themselves
-  # through the runtime; TotalDrop is a Qt app that copies the desktop's
-  # colours, so it reads them. The reasons are in lint-exceptions.json. Legacy
-  # ~/.themes is not read in the sandbox.
+  # kdeglobals, Omarchy's theme folder, and the person's GTK settings and
+  # themes. Hyprland's runtime directory (xdg-run/hypr) is intentionally
+  # omitted because its IPC socket permits connect()/write() even under :ro;
+  # Flatpak builds use DEFAULT_RADIUS without adding any new host mounts.
+  # Flathub's linter calls the GTK and Omarchy ones unnecessary, because GTK
+  # apps theme themselves through the runtime; TotalDrop is a Qt app that
+  # copies the desktop's colours, so it reads them. The reasons are in
+  # lint-exceptions.json. Legacy ~/.themes is not read in the sandbox.
   - --filesystem=xdg-config/kdeglobals:ro
   - --filesystem=xdg-config/omarchy:ro
   - --filesystem=xdg-data/omarchy:ro
@@ -41,7 +42,6 @@ finish-args:
   - --filesystem=xdg-config/gtk-3.0:ro
   - --filesystem=xdg-config/gtk-4.0:ro
   - --filesystem=xdg-data/themes:ro
-  - --filesystem=xdg-config/hypr:ro
 modules:
   # The same Rust as every other build (rust-toolchain.toml), not the SDK
   # extension's: the workspace needs 1.99. Only the compiler is kept during the

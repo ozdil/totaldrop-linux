@@ -32,7 +32,7 @@ die() {
 tag=
 sha256sums_file=
 out_dir=
-repo=totaldrop-app/totaldrop-linux
+repo=totaldrop-app/totaldrop-cli-bsd
 
 while [ $# -gt 0 ]; do
   case $1 in

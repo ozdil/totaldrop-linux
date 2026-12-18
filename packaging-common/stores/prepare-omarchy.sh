@@ -249,12 +249,7 @@ Staged for release \`$tag\` (\`pkgver=$pkgver\`, \`arch=('x86_64' 'aarch64')\`).
    - Once merged and promoted, Omarchy users install TotalDrop directly from **Install > Package** or \`omarchy pkg add totaldrop\`.
 EOF
 
-if [ "$no_check" -eq 1 ]; then
-  echo "staged Omarchy package in $pkg_dir (skipped makepkg/namcap checks)"
-  exit 0
-fi
-
-# Validate JSON structure and upstream-watch regex against --tag when python3 is available.
+# Always validate JSON structure and upstream-watch regex against --tag when python3 is available.
 if command -v python3 >/dev/null 2>&1; then
   python3 -I - "$pkg_dir/.omarchy/package.json" "$tag" "$pkgver" "$ver" <<'PY'
 import json, re, sys
@@ -277,11 +272,36 @@ assert got_pkgver == want_pkgver, f"pkgver formatted to {got_pkgver!r}, expected
 PY
 fi
 
-if [ "$use_docker" -eq 1 ]; then
-  if ! docker image inspect totaldrop-build-arch >/dev/null 2>&1; then
-    die "Docker image 'totaldrop-build-arch' not found"
+if [ "$no_check" -eq 1 ]; then
+  echo "staged Omarchy package in $pkg_dir (skipped makepkg/namcap checks)"
+  exit 0
+fi
+
+# Run makepkg --printsrcinfo and namcap locally or inside totaldrop-build-arch
+# by default (never silently skip validation when --docker is omitted).
+run_mode=docker
+if [ "$use_docker" -eq 0 ] && [ "$(id -u)" -ne 0 ] && \
+  command -v makepkg >/dev/null 2>&1 && command -v namcap >/dev/null 2>&1; then
+  run_mode=local
+fi
+
+abs_pkg_dir=$(realpath "$pkg_dir")
+if [ "$run_mode" = local ]; then
+  (cd "$abs_pkg_dir" && CARCH=x86_64 makepkg --printsrcinfo >/dev/null)
+  "$check_namcap" --local "$abs_pkg_dir/PKGBUILD"
+else
+  if ! command -v docker >/dev/null 2>&1 || ! docker image inspect totaldrop-build-arch >/dev/null 2>&1; then
+    die "makepkg/namcap validation requires local Arch tools or Docker image 'totaldrop-build-arch' (pass --no-check to skip)"
   fi
-  "$check_namcap" "$pkg_dir/PKGBUILD"
+  docker run --rm --pull=never \
+    --mount "type=bind,src=$abs_pkg_dir,dst=/in,readonly" \
+    totaldrop-build-arch sh -ec '
+      mkdir -p /tmp/omarchy
+      cp /in/PKGBUILD /tmp/omarchy/PKGBUILD
+      chown -R builder /tmp/omarchy
+      su - builder -c "cd /tmp/omarchy && CARCH=x86_64 makepkg --printsrcinfo >/dev/null"
+    '
+  "$check_namcap" "$abs_pkg_dir/PKGBUILD"
 fi
 
 echo "staged Omarchy package in $pkg_dir"

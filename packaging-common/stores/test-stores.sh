@@ -84,10 +84,11 @@ if sh "$here/prepare-homebrew.sh" --tag "cli-v$cli_ver" --sha256sums "$tmp/cli.s
   f="$hb_out/Formula/totaldrop-cli.rb"
   if grep -qF 'class TotaldropCli < Formula' "$f" &&
      grep -qF "version \"$cli_ver\"" "$f" &&
+     grep -qF "https://github.com/totaldrop-app/totaldrop-cli-bsd/releases/download/cli-v$cli_ver/" "$f" &&
      grep -qF 'sha256 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$f" &&
      grep -qF 'sha256 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' "$f" &&
      grep -qF 'sha256 "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"' "$f"; then
-    pass_msg "prepare-homebrew.sh writes Linux + macOS formula with pinned SHA-256"
+    pass_msg "prepare-homebrew.sh writes Linux + macOS formula pointing to totaldrop-cli-bsd with pinned SHA-256"
   else
     fail_msg "prepare-homebrew.sh" "unexpected formula contents"
     sed 's/^/     /' "$f"
@@ -253,6 +254,95 @@ expect_fail "build-rpm-repo rejects unknown distro" "$here/build-rpm-repo.sh" "u
   --rpms "$tmp/rpms" --distro gentoo --out "$tmp/rpm-bad1" --unsigned --no-createrepo
 expect_fail "build-rpm-repo rejects http:// base-url" "$here/build-rpm-repo.sh" "must use https://" \
   --rpms "$tmp/rpms" --distro fedora --out "$tmp/rpm-bad2" --base-url "http://example.com" --unsigned --no-createrepo
+mkdir -p "$tmp/rpms-noarch"
+: > "$tmp/rpms-noarch/totaldrop-${ver}-1.noarch.rpm"
+expect_fail "build-rpm-repo rejects unreachable noarch RPM" "$here/build-rpm-repo.sh" "unsupported RPM architecture" \
+  --rpms "$tmp/rpms-noarch" --distro fedora --out "$tmp/rpm-bad-noarch" --unsigned --no-createrepo
+
+# Signed RPM 6 / --delsign / --checksig / --set-timestamp-to-revision integration test with stubs
+if command -v gpg >/dev/null 2>&1; then
+  rpm_stub="$tmp/rpm-stub-bin"
+  mkdir -p "$rpm_stub"
+  rpm_log="$tmp/rpm-stub.log"
+  : > "$rpm_log"
+  cat > "$rpm_stub/rpm" <<EOF
+#!/bin/sh
+set -eu
+echo "rpm \$*" >> "$rpm_log"
+case " \$* " in
+  *" -qp "*)
+    pkg=""
+    for a in "\$@"; do pkg="\$a"; done
+    base=\${pkg##*/}
+    stem=\${base%.rpm}
+    echo "\${stem##*.}"
+    ;;
+  *" --import "*)
+    exit 0
+    ;;
+  *" --checksig "*)
+    pkg=""
+    for a in "\$@"; do pkg="\$a"; done
+    echo "\$pkg: digests signatures OK"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+EOF
+  cat > "$rpm_stub/rpmsign" <<EOF
+#!/bin/sh
+set -eu
+echo "rpmsign \$*" >> "$rpm_log"
+case " \$* " in
+  *" __gpg_sign_cmd "*)
+    echo "stub rpmsign: forbidden RPM 6 breaking __gpg_sign_cmd override" >&2
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+  cat > "$rpm_stub/createrepo_c" <<EOF
+#!/bin/sh
+set -eu
+echo "createrepo_c \$*" >> "$rpm_log"
+case " \$* " in
+  *" --set-timestamp-to-revision "*) ;;
+  *)
+    echo "stub createrepo_c: missing --set-timestamp-to-revision" >&2
+    exit 1
+    ;;
+esac
+arch_dir=""
+for a in "\$@"; do arch_dir="\$a"; done
+mkdir -p "\$arch_dir/repodata"
+printf '<repomd/>\n' > "\$arch_dir/repodata/repomd.xml"
+EOF
+  chmod +x "$rpm_stub/rpm" "$rpm_stub/rpmsign" "$rpm_stub/createrepo_c"
+
+  rpm_gnupg="$gnupg_tmp/rpm"
+  mkdir -p "$rpm_gnupg"
+  chmod 700 "$rpm_gnupg"
+  if GNUPGHOME="$rpm_gnupg" gpg --batch --passphrase '' \
+       --quick-generate-key "RPM Test <rpm@example.invalid>" ed25519 sign 1d >/dev/null 2>&1; then
+    rpm_fpr=$(GNUPGHOME="$rpm_gnupg" gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10; exit}')
+    rpm_signed="$tmp/rpm-signed"
+    if PATH="$rpm_stub:$PATH" GNUPGHOME="$rpm_gnupg" SOURCE_DATE_EPOCH=1700000000 \
+       sh "$here/build-rpm-repo.sh" --rpms "$tmp/rpms" --distro fedora \
+         --out "$rpm_signed" --gpg-key "$rpm_fpr" > "$tmp/out" 2>&1 &&
+       grep -qF "rpmsign --delsign" "$rpm_log" &&
+       grep -qF "_gpg_sign_cmd_extra_args" "$rpm_log" &&
+       grep -qF -- "--checksig" "$rpm_log" &&
+       grep -qF -- "--set-timestamp-to-revision" "$rpm_log" &&
+       [ -s "$rpm_signed/RPM-GPG-KEY-totaldrop" ] &&
+       GNUPGHOME="$rpm_gnupg" gpg --batch --verify "$rpm_signed/fedora/x86_64/repodata/repomd.xml.asc" "$rpm_signed/fedora/x86_64/repodata/repomd.xml" >/dev/null 2>&1; then
+      pass_msg "build-rpm-repo.sh runs --delsign, RPM 6 _gpg_sign_cmd_extra_args, --checksig, and --set-timestamp-to-revision"
+    else
+      fail_msg "build-rpm-repo.sh signed integration" "failed"
+      sed 's/^/     /' "$tmp/out"
+    fi
+  fi
+fi
 
 # --- 4b. Self-hosted multi-arch Arch Linux pacman repository ---
 mkdir -p "$tmp/archpkgs"
@@ -524,10 +614,11 @@ if sh "$here/prepare-community-stores.sh" --tag "linux-v$ver" \
      grep -qF "$src_sha512  totaldrop-$ver.tar.gz" "$cs_out/aports/testing/totaldrop/APKBUILD" &&
      grep -qF "CARGO_PROFILE_RELEASE_LTO=false" "$cs_out/aports/testing/totaldrop/APKBUILD" &&
      grep -qF "https://github.com/totaldrop-app/totaldrop-linux/releases/download/linux-v$ver/TotalDrop-$ver-x86_64.AppImage" "$cs_out/appimagehub/data/TotalDrop" &&
-     grep -qF "\"release_tag\": \"linux-v$ver\"" "$cs_out/am-appman/totaldrop.json" &&
+     grep -qF "Release tag: \`linux-v$ver\`" "$cs_out/am-appman/DEFERRED.md" &&
+     [ ! -e "$cs_out/am-appman/totaldrop.json" ] &&
      grep -qF '(`packaging/snap/snapcraft.yaml`)' "$cs_out/snap-store/RELEASE_NOTES.md" &&
      grep -qF "SNAPCRAFT_STORE_CREDENTIALS" "$cs_out/snap-store/RELEASE_NOTES.md"; then
-    pass_msg "prepare-community-stores.sh stages Nixpkgs (with stdenv/qt6.env), aports, AppImageHub data/, AM, and Snap Store with empty stderr"
+    pass_msg "prepare-community-stores.sh stages Nixpkgs (with stdenv/qt6.env), aports, AppImageHub data/, AM DEFERRED note, and Snap Store with empty stderr"
   else
     fail_msg "prepare-community-stores.sh" "missing expected staged lines or non-empty stderr"
     sed 's/^/     /' "$tmp/err"

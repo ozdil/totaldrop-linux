@@ -288,30 +288,33 @@ $source_sha512  totaldrop-$ver.tar.gz
 "
 EOF
 
-# 3. AppImageHub (AppImage/appimage.github.io -> data/TotalDrop) & AM/AppMan
+# 3. AppImageHub (AppImage/appimage.github.io -> data/TotalDrop) & AM/AppMan (deferred)
 # AppImageHub indexes prebuilt GitHub Release AppImages via a single-line URL
 # entry under data/<AppName> pointing to the release's direct .AppImage asset
 # (matching subplatforms/appimage/*/RECIPE.toml artifact names).
+# AM/AppMan (ivan-hc/AM) requires architecture-specific shell installation
+# scripts and application-list entries rather than a JSON manifest, so AM
+# submission is tracked as deferred until .AppImage release artifacts land
+# (totaldrop-app/totaldrop#761).
 mkdir -p "$out_dir/appimagehub/data" "$out_dir/am-appman"
 cat > "$out_dir/appimagehub/data/TotalDrop" <<EOF
 https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/TotalDrop-$ver-x86_64.AppImage
 EOF
 
-cat > "$out_dir/am-appman/totaldrop.json" <<EOF
-{
-  "name": "totaldrop",
-  "description": "Send files straight to another device, end-to-end encrypted",
-  "homepage": "https://totaldrop.app",
-  "repository": "https://github.com/totaldrop-app/totaldrop-linux",
-  "release_tag": "$tag",
-  "assets_note": "Published once .AppImage release artifacts land in a linux-v* release (totaldrop-app/totaldrop#761).",
-  "assets": {
-    "x86_64": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/TotalDrop-$ver-x86_64.AppImage",
-    "arm64": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/TotalDrop-$ver-arm64.AppImage"
-  },
-  "checksums_url": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/SHA256SUMS",
-  "provenance_url": "https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/totaldrop-linux-$ver.sigstore.json"
-}
+cat > "$out_dir/am-appman/DEFERRED.md" <<EOF
+# AM / AppMan Integration (Deferred)
+
+Release tag: \`$tag\` (\`version=$ver\`)
+
+AM (\`ivan-hc/AM\`) requires architecture-specific shell installation scripts
+and application-list entries per \`ivan-hc/AM/CONTRIBUTING.md\`, not a JSON
+metadata file. AM submission is deferred until CI-built \`.AppImage\` release
+assets land under \`linux-v*\` releases (\`totaldrop-app/totaldrop#761\`).
+
+Planned upstream release URLs once AppImage assets are published:
+- \`x86_64\`: \`https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/TotalDrop-$ver-x86_64.AppImage\`
+- \`arm64\`: \`https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/TotalDrop-$ver-arm64.AppImage\`
+- \`SHA256SUMS\`: \`https://github.com/totaldrop-app/totaldrop-linux/releases/download/$tag/SHA256SUMS\`
 EOF
 
 # 4. Snap Store submission metadata & channel-release checklist
