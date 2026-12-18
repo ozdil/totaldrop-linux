@@ -45,16 +45,16 @@ submissions for every major Linux software store and package repository
 
 ## Automated Staging Workflow (`.github/workflows/channels.yml`)
 
-Whenever a `linux-v*` or `cli-v*` GitHub Release is published (or triggered
-manually via `workflow_dispatch`), `.github/workflows/channels.yml`:
+Whenever a `linux-v*` GitHub Release is published (or triggered manually via
+`workflow_dispatch`), `.github/workflows/channels.yml`:
 
-1. Validates the release tag against strict SemVer syntax.
+1. Validates the release tag against strict `linux-v*` SemVer syntax (`cli-v*`
+   and Homebrew tap releases belong to `totaldrop-app/totaldrop-cli-bsd`).
 2. Downloads the immutable GitHub tag archive and `SHA256SUMS`, computing exact
    `SHA-256` and `SHA-512` checksums.
 3. Stages verified submission bundles for AUR (`totaldrop` + multi-arch
    `totaldrop-bin`), Omarchy (`omacom/omarchy-pkgs`), Flathub, Fedora COPR,
-   openSUSE OBS, Nixpkgs, Alpine `aports`, AppImageHub/AM, Snap Store, and
-   Homebrew/Linuxbrew Tap.
+   openSUSE OBS, Nixpkgs, Alpine `aports`, AppImageHub, and Snap Store.
 4. Runs `namcap` and `makepkg --printsrcinfo` inside `totaldrop-build-arch`
    for AUR and Omarchy recipes, and generates offline `cargo-sources.json` for
    Flathub.
@@ -114,9 +114,9 @@ manually via `workflow_dispatch`), `.github/workflows/channels.yml`:
 - Provision a dedicated offline-backed OpenPGP repository signing key (stored
   only in the protected `linux-release` environment) and Cloudflare R2 bucket
   backing `https://pkg.totaldrop.app/` (ADR 0003).
-- Run `packaging-common/stores/build-apt-repo.sh --debs ... --gpg-key <fpr>`,
-  `packaging-common/stores/build-rpm-repo.sh --rpms ... --distro fedora|opensuse --gpg-key <fpr>`,
-  and `packaging-common/stores/build-arch-repo.sh --pkgs ... --gpg-key <fpr>`.
+- Run `packaging-common/stores/build-apt-repo.sh --debs ... --out dist/apt --gpg-key <fpr>`,
+  `packaging-common/stores/build-rpm-repo.sh --rpms ... --distro fedora|opensuse --out dist/rpm --gpg-key <fpr>`,
+  and `packaging-common/stores/build-arch-repo.sh --pkgs ... --out dist/arch --gpg-key <fpr>`.
 - Publish `totaldrop-archive-keyring.gpg` + `totaldrop.sources` (DEB822,
   `Signed-By`) for APT, `RPM-GPG-KEY-totaldrop` + `totaldrop-{fedora,opensuse}.repo`
   (`gpgcheck=1`, `repo_gpgcheck=1`) for DNF and Zypper, and
@@ -132,19 +132,23 @@ manually via `workflow_dispatch`), `.github/workflows/channels.yml`:
   chroots require vendored Cargo crates).
 - **Homebrew / Linuxbrew Tap:** Create `totaldrop-app/homebrew-tap` and push
   `Formula/totaldrop-cli.rb` staged by `packaging-common/stores/prepare-homebrew.sh`
-  (using a scoped GitHub App token in `cli-release` per ADR 0015).
+  (defaults to `totaldrop-app/totaldrop-cli-bsd` for `cli-v*` releases; uses a
+  scoped GitHub App token in `cli-release` per ADR 0015).
 - **Nixpkgs:** Replace `lib.fakeHash` with `source_sri` and `cargo_hash`
   computed via `nix-prefetch-github` and open a PR adding
   `pkgs/by-name/to/totaldrop/package.nix` to `NixOS/nixpkgs`.
 - **Alpine `aports`:** Open a GitLab MR adding `testing/totaldrop/APKBUILD`
   staged by `packaging-common/stores/prepare-community-stores.sh` to
   `alpine/aports` (once Alpine ships Rust >= `rust-toolchain.toml`).
-- **AppImageHub & AM:** Once `.AppImage` assets land in `linux-v*` releases
-  (`totaldrop-app/totaldrop#761`), submit `data/TotalDrop` to `AppImage/appimage.github.io` and
-  `am-appman/totaldrop.json` metadata to the AM/AppMan catalog. (Multi-arch
-  `.deb`, openSUSE `.rpm`, `.AppImage`, `.snap`, and Alpine `.apk` release
-  assets roll out across `totaldrop-app/totaldrop#726` and `totaldrop-linux` subplatform workflows; `totaldrop-linux` currently builds
-  16 isolated `subplatforms/<format>/<arch>` units across `x86_64`, `arm64`, and `riscv64`.)
+- **AppImageHub (and deferred AM/AppMan):** Once `.AppImage` assets land in
+  `linux-v*` releases (`totaldrop-app/totaldrop#761`), submit `data/TotalDrop` to
+  `AppImage/appimage.github.io`. AM/AppMan (`ivan-hc/AM`) integration is
+  deferred until `.AppImage` assets and architecture-specific AM shell install
+  scripts are authored. (Multi-arch `.deb`, openSUSE `.rpm`, `.AppImage`,
+  `.snap`, and Alpine `.apk` release assets roll out across
+  `totaldrop-app/totaldrop#726` and `totaldrop-linux` subplatform workflows;
+  `totaldrop-linux` currently builds 16 isolated `subplatforms/<format>/<arch>`
+  units across `x86_64`, `arm64`, and `riscv64`.)
 
 ## Running Store Staging Unit Tests Locally
 

@@ -391,6 +391,9 @@ package() {
 }
 EOF
   } > "$bin_out"
+else
+  # Remove any stale binary recipe from an earlier run targeting the same --out.
+  rm -rf -- "$out_dir/totaldrop-bin"
 fi
 
 if [ "$no_srcinfo" -eq 1 ]; then
@@ -401,7 +404,8 @@ fi
 # Decide whether to run makepkg/namcap locally or inside totaldrop-build-arch.
 run_mode=docker
 if [ "$use_docker" -eq 0 ] && [ "$(id -u)" -ne 0 ] && \
-  command -v makepkg >/dev/null 2>&1 && command -v namcap >/dev/null 2>&1; then
+  command -v makepkg >/dev/null 2>&1 && command -v namcap >/dev/null 2>&1 && \
+  { [ -z "$verify_bin_pkg" ] || command -v bsdtar >/dev/null 2>&1; }; then
   run_mode=local
 fi
 
@@ -478,8 +482,12 @@ if [ -n "$verify_bin_pkg" ]; then
     cp "$abs_bin_dir/PKGBUILD" "$tmp_verify/PKGBUILD"
     cp "$abs_pkg" "$tmp_verify/$expected_name"
     (cd "$tmp_verify" && makepkg -df --noconfirm >/dev/null)
-    "$check_namcap" --local "$tmp_verify"/totaldrop-bin-*.pkg.tar.zst
-    "$here/../check-package-contents.sh" "$tmp_verify"/totaldrop-bin-*.pkg.tar.zst
+    built_pkg=$(find "$tmp_verify" -maxdepth 1 -type f -name 'totaldrop-bin-*.pkg.tar.zst' | head -n 1)
+    [ -n "$built_pkg" ] || die "makepkg did not produce totaldrop-bin-*.pkg.tar.zst"
+    "$check_namcap" --local "$built_pkg"
+    bsdtar -tf "$built_pkg" > "$tmp_verify/files"
+    bsdtar -xOf "$built_pkg" .PKGINFO | sed -n 's/^\(depend\|optdepend\) = /\1: /p' > "$tmp_verify/deps"
+    "$here/../check-package-contents.sh" --check arch "$tmp_verify/files" "$tmp_verify/deps"
   else
     # Build totaldrop-bin in a temporary container directory and copy the
     # resulting package back out to lint with check-namcap.sh.

@@ -162,7 +162,7 @@ for rpm_path in "$rpms_dir"/*.rpm "$rpms_dir"/.*.rpm; do
   stem=${base%.rpm}
   arch=${stem##*.}
   case $arch in
-  x86_64|aarch64|armv7hl|ppc64le|riscv64|s390x|noarch) ;;
+  x86_64|aarch64|armv7hl|ppc64le|riscv64|s390x) ;;
   *) die "unsupported RPM architecture '$arch' in $base" ;;
   esac
   if [ "$no_createrepo" -eq 0 ]; then
@@ -173,19 +173,29 @@ for rpm_path in "$rpms_dir"/*.rpm "$rpms_dir"/.*.rpm; do
 done
 [ "$found" -eq 1 ] || die "no .rpm files found in $rpms_dir"
 
+atomic_install() {
+  src=$1 dst=$2
+  stage=$(mktemp "$(dirname -- "$dst")/.tmp.XXXXXX")
+  cp -- "$src" "$stage"
+  chmod 644 "$stage"
+  mv -f -- "$stage" "$dst"
+}
+
 # Clear previous distro outputs so stale RPMs never leak into repodata.
 rm -rf -- "$out_dir/$distro"
 mkdir -p -- "$out_dir/$distro"
 
 arches=
 for rpm_path in "$rpms_dir"/*.rpm; do
-  [ -f "$rpm_path" ] || continue
+  [ -f "$rpm_path" ] && [ ! -L "$rpm_path" ] || continue
   base=${rpm_path##*/}
   stem=${base%.rpm}
   arch=${stem##*.}
   mkdir -p -- "$out_dir/$distro/$arch"
-  cp -P -- "$rpm_path" "$out_dir/$distro/$arch/$base"
-  touch -d "@$SOURCE_DATE_EPOCH" -- "$out_dir/$distro/$arch/$base"
+  staged="$out_dir/$distro/$arch/$base"
+  cp -P -- "$rpm_path" "$staged"
+  [ -f "$staged" ] && [ ! -L "$staged" ] || die "refusing symlinked or non-regular staged .rpm file: $base"
+  touch -d "@$SOURCE_DATE_EPOCH" -- "$staged"
   case " $arches " in
   *" $arch "*) ;;
   *) arches="${arches:+$arches }$arch" ;;
@@ -194,24 +204,39 @@ done
 
 arches=$(printf '%s\n' $arches | sort | tr '\n' ' ' | sed 's/ $//')
 
+if [ -n "$gpg_key" ]; then
+  gpg --batch --yes --export-options export-minimal --armor --export -- "$gpg_key" \
+    > "$tmp/RPM-GPG-KEY-totaldrop"
+  [ -s "$tmp/RPM-GPG-KEY-totaldrop" ] || die "exported empty RPM GPG key for $gpg_key"
+  mkdir -p -- "$tmp/rpmdb"
+  rpm --dbpath "$tmp/rpmdb" --import "$tmp/RPM-GPG-KEY-totaldrop" >/dev/null
+fi
+
 for arch in $arches; do
   arch_dir="$out_dir/$distro/$arch"
   if [ -n "$gpg_key" ]; then
-    # Sign every staged .rpm payload non-interactively with SHA-256 BEFORE
-    # createrepo_c computes repodata checksums.
+    # Clear any existing/mismatched signature, re-sign with SHA-256 using
+    # RPM 4.20+/6.0+-compatible `_gpg_sign_cmd_extra_args`, and verify signature
+    # bytes BEFORE createrepo_c computes repodata checksums.
     for pkg in "$arch_dir"/*.rpm; do
-      [ -f "$pkg" ] || continue
+      [ -f "$pkg" ] && [ ! -L "$pkg" ] || continue
+      rpmsign --delsign -- "$pkg" >/dev/null
       rpmsign \
         --define "_gpg_name $gpg_key" \
         --define "_gpg_digest_algo sha256" \
-        --define "__gpg_sign_cmd %{__gpg} gpg --batch --no-verbose --no-armor --no-secmem-warning -u %{_gpg_name} -sbo %{__signature_filename} --digest-algo %{_gpg_digest_algo} %{__plaintext_filename}" \
+        --define "_gpg_sign_cmd_extra_args --batch --no-verbose --no-armor --no-secmem-warning" \
         --addsign -- "$pkg" >/dev/null
+      check_out=$(rpm --dbpath "$tmp/rpmdb" --checksig -- "$pkg")
+      case $check_out in
+      *"digests signatures OK"*) ;;
+      *) die "RPM signature verification failed for ${pkg##*/}: $check_out" ;;
+      esac
       touch -d "@$SOURCE_DATE_EPOCH" -- "$pkg"
     done
   fi
   if [ "$no_createrepo" -eq 0 ]; then
     createrepo_c --general-compress-type=gz --no-database \
-      --revision "$SOURCE_DATE_EPOCH" -- "$arch_dir" >/dev/null
+      --revision "$SOURCE_DATE_EPOCH" --set-timestamp-to-revision -- "$arch_dir" >/dev/null
     if [ -n "$gpg_key" ]; then
       gpg --batch --yes --digest-algo SHA256 --local-user "$gpg_key" \
         --armor --detach-sign --output "$arch_dir/repodata/repomd.xml.asc" \
@@ -221,11 +246,7 @@ for arch in $arches; do
 done
 
 if [ -n "$gpg_key" ]; then
-  gpg --batch --yes --export-options export-minimal --armor --export -- "$gpg_key" \
-    > "$tmp/RPM-GPG-KEY-totaldrop"
-  [ -s "$tmp/RPM-GPG-KEY-totaldrop" ] || die "exported empty RPM GPG key for $gpg_key"
-  rm -f -- "$out_dir/RPM-GPG-KEY-totaldrop"
-  mv -- "$tmp/RPM-GPG-KEY-totaldrop" "$out_dir/RPM-GPG-KEY-totaldrop"
+  atomic_install "$tmp/RPM-GPG-KEY-totaldrop" "$out_dir/RPM-GPG-KEY-totaldrop"
   repo_notice=""
 else
   rm -f -- "$out_dir/RPM-GPG-KEY-totaldrop"
@@ -245,8 +266,7 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=$base_url/RPM-GPG-KEY-totaldrop
 EOF
-  rm -f -- "$out_dir/totaldrop-fedora.repo"
-  mv -- "$tmp/totaldrop-fedora.repo" "$out_dir/totaldrop-fedora.repo"
+  atomic_install "$tmp/totaldrop-fedora.repo" "$out_dir/totaldrop-fedora.repo"
   ;;
 opensuse)
   printf '%s' "$repo_notice" > "$tmp/totaldrop-opensuse.repo"
@@ -260,8 +280,7 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=$base_url/RPM-GPG-KEY-totaldrop
 EOF
-  rm -f -- "$out_dir/totaldrop-opensuse.repo"
-  mv -- "$tmp/totaldrop-opensuse.repo" "$out_dir/totaldrop-opensuse.repo"
+  atomic_install "$tmp/totaldrop-opensuse.repo" "$out_dir/totaldrop-opensuse.repo"
   ;;
 esac
 

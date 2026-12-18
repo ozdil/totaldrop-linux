@@ -189,15 +189,25 @@ for old_arch in x86_64 aarch64 armv7h riscv64; do
   rm -rf -- "$out_dir/$old_arch"
 done
 
+atomic_install() {
+  src=$1 dst=$2
+  stage=$(mktemp "$(dirname -- "$dst")/.tmp.XXXXXX")
+  cp -- "$src" "$stage"
+  chmod 644 "$stage"
+  mv -f -- "$stage" "$dst"
+}
+
 arches=
 for pkg_path in "$pkgs_dir"/*.pkg.tar.zst; do
-  [ -e "$pkg_path" ] || continue
+  [ -f "$pkg_path" ] && [ ! -L "$pkg_path" ] || continue
   base=${pkg_path##*/}
   stem=${base%.pkg.tar.zst}
   arch=${stem##*-}
   mkdir -p -- "$out_dir/$arch"
-  cp -P -- "$pkg_path" "$out_dir/$arch/$base"
-  touch -d "@$SOURCE_DATE_EPOCH" -- "$out_dir/$arch/$base"
+  staged="$out_dir/$arch/$base"
+  cp -P -- "$pkg_path" "$staged"
+  [ -f "$staged" ] && [ ! -L "$staged" ] || die "refusing symlinked or non-regular staged .pkg.tar.zst: $base"
+  touch -d "@$SOURCE_DATE_EPOCH" -- "$staged"
   case " $arches " in
   *" $arch "*) ;;
   *) arches="${arches:+$arches }$arch" ;;
@@ -217,10 +227,7 @@ materialize_symlink() {
     # Refuse chained symlinks or non-regular targets (never follow via cp -L).
     [ -f "$dir/$target" ] && [ ! -L "$dir/$target" ] || \
       die "symlink target is not a regular file for $link: $target"
-    tmp_copy="$tmp/mat-$(basename -- "$link")"
-    cp -P -- "$dir/$target" "$tmp_copy"
-    rm -f -- "$link"
-    mv -- "$tmp_copy" "$link"
+    atomic_install "$dir/$target" "$link"
     touch -d "@$SOURCE_DATE_EPOCH" -- "$link"
   fi
 }
@@ -232,7 +239,7 @@ for arch in $arches; do
     # (embeds %PGPSIG% on legacy pacman 6.0 and provides the sidecar .sig
     # required by pacman 6.1+ / 7+).
     for pkg in "$arch_dir"/*.pkg.tar.zst; do
-      [ -f "$pkg" ] || continue
+      [ -f "$pkg" ] && [ ! -L "$pkg" ] || continue
       gpg --batch --yes --no-armor --digest-algo SHA256 --local-user "$gpg_key" \
         --detach-sign --output "${pkg}.sig" -- "$pkg"
       touch -d "@$SOURCE_DATE_EPOCH" -- "${pkg}.sig"
@@ -281,8 +288,7 @@ if [ -n "$gpg_key" ]; then
   gpg --batch --yes --export-options export-minimal --armor --export -- "$gpg_key" \
     > "$tmp/totaldrop-arch.asc"
   [ -s "$tmp/totaldrop-arch.asc" ] || die "exported empty Arch GPG key for $gpg_key"
-  rm -f -- "$out_dir/totaldrop-arch.asc"
-  mv -- "$tmp/totaldrop-arch.asc" "$out_dir/totaldrop-arch.asc"
+  atomic_install "$tmp/totaldrop-arch.asc" "$out_dir/totaldrop-arch.asc"
   touch -d "@$SOURCE_DATE_EPOCH" -- "$out_dir/totaldrop-arch.asc"
   conf_notice=""
 else
@@ -297,8 +303,7 @@ cat >> "$tmp/totaldrop-pacman.conf" <<EOF
 SigLevel = Required DatabaseRequired
 Server = $base_url/\$arch
 EOF
-rm -f -- "$out_dir/totaldrop-pacman.conf"
-mv -- "$tmp/totaldrop-pacman.conf" "$out_dir/totaldrop-pacman.conf"
+atomic_install "$tmp/totaldrop-pacman.conf" "$out_dir/totaldrop-pacman.conf"
 touch -d "@$SOURCE_DATE_EPOCH" -- "$out_dir/totaldrop-pacman.conf"
 
 echo "built Arch pacman repository in $out_dir (repo=$repo_name, arches=$arches)"

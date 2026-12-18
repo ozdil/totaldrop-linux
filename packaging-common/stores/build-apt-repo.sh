@@ -255,6 +255,14 @@ rel_file="$out_dir/dists/$suite/Release"
   )
 } > "$rel_file"
 
+atomic_install() {
+  src=$1 dst=$2
+  stage=$(mktemp "$(dirname -- "$dst")/.tmp.XXXXXX")
+  cp -- "$src" "$stage"
+  chmod 644 "$stage"
+  mv -f -- "$stage" "$dst"
+}
+
 if [ -n "$gpg_key" ]; then
   command -v gpg >/dev/null 2>&1 || die "gpg is required when --gpg-key is set"
   gpg --batch --yes --digest-algo SHA256 --local-user "$gpg_key" \
@@ -264,13 +272,12 @@ if [ -n "$gpg_key" ]; then
   gpg --batch --yes --export-options export-minimal --export -- "$gpg_key" \
     > "$tmp/totaldrop-archive-keyring.gpg"
   [ -s "$tmp/totaldrop-archive-keyring.gpg" ] || die "exported empty keyring for $gpg_key"
-  rm -f -- "$out_dir/totaldrop-archive-keyring.gpg"
-  mv -- "$tmp/totaldrop-archive-keyring.gpg" "$out_dir/totaldrop-archive-keyring.gpg"
+  atomic_install "$tmp/totaldrop-archive-keyring.gpg" "$out_dir/totaldrop-archive-keyring.gpg"
 else
   rm -f -- "$out_dir/totaldrop-archive-keyring.gpg"
 fi
 
-# Emit modern DEB822 .sources snippet atomically (never follow output symlinks).
+# Emit modern DEB822 .sources snippet atomically (same-directory rename never follows symlinks).
 cat > "$tmp/totaldrop.sources" <<EOF
 Types: deb
 URIs: $base_url
@@ -278,7 +285,6 @@ Suites: $suite
 Components: $component
 Signed-By: /usr/share/keyrings/totaldrop-archive-keyring.gpg
 EOF
-rm -f -- "$out_dir/totaldrop.sources"
-mv -- "$tmp/totaldrop.sources" "$out_dir/totaldrop.sources"
+atomic_install "$tmp/totaldrop.sources" "$out_dir/totaldrop.sources"
 
 echo "built APT repository in $out_dir (suite=$suite, arches=$arches)"

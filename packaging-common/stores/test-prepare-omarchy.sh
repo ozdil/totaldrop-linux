@@ -35,12 +35,14 @@ expect_fail() {
   fi
 }
 
-# 1. Stage prerelease tag from real PKGBUILD with full JSON & regex validation.
+# 1. Stage pinned prerelease fixture with full JSON & regex validation.
+sed 's/^_ver=.*/_ver=0.3.0-beta.7/' "$real_pb" > "$tmp/prerelease.PKGBUILD"
 out1="$tmp/out1"
-if sh "$prep" --tag "linux-v$ver" --source-sha256 "$src_sha" --out "$out1" > "$tmp/out" 2>&1; then
+if sh "$prep" --pkgbuild "$tmp/prerelease.PKGBUILD" --tag "linux-v0.3.0-beta.7" \
+  --source-sha256 "$src_sha" --out "$out1" --no-check > "$tmp/out" 2>&1; then
   pb="$out1/pkgbuilds/totaldrop/PKGBUILD"
   meta="$out1/pkgbuilds/totaldrop/.omarchy/package.json"
-  if grep -qxF "pkgver=$pkgver" "$pb" &&
+  if grep -qxF "pkgver=0.3.0_beta.7" "$pb" &&
      grep -qxF "arch=('x86_64' 'aarch64')" "$pb" &&
      grep -qxF "sha256sums=('$src_sha')" "$pb" &&
      ! grep -qF "SKIP" "$pb" &&
@@ -62,7 +64,7 @@ fi
 sed 's/^_ver=.*/_ver=1.0.0/' "$real_pb" > "$tmp/stable.PKGBUILD"
 out2="$tmp/out2"
 if sh "$prep" --pkgbuild "$tmp/stable.PKGBUILD" --tag "linux-v1.0.0" \
-  --source-sha256 "$src_sha" --out "$out2" > "$tmp/out" 2>&1; then
+  --source-sha256 "$src_sha" --out "$out2" --no-check > "$tmp/out" 2>&1; then
   meta2="$out2/pkgbuilds/totaldrop/.omarchy/package.json"
   if grep -qxF "pkgver=1.0.0" "$out2/pkgbuilds/totaldrop/PKGBUILD" &&
      ! grep -qF "allow_prerelease" "$meta2"; then
@@ -72,6 +74,44 @@ if sh "$prep" --pkgbuild "$tmp/stable.PKGBUILD" --tag "linux-v1.0.0" \
   fi
 else
   fail_msg "stable release Omarchy staging" "command failed"
+  sed 's/^/     /' "$tmp/out"
+fi
+
+# 2b. Without --docker or --no-check, validation runs by default (fails closed without tools,
+# and invokes local makepkg --printsrcinfo + namcap when available).
+stub_empty="$tmp/stub-no-tools"
+mkdir -p "$stub_empty"
+cat > "$stub_empty/docker" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$stub_empty/docker"
+if PATH="$stub_empty:$PATH" sh "$prep" --pkgbuild "$tmp/stable.PKGBUILD" --tag "linux-v1.0.0" \
+  --source-sha256 "$src_sha" --out "$tmp/out-default-fail" > "$tmp/out" 2>&1; then
+  fail_msg "default validation without --no-check" "unexpectedly skipped validation"
+elif grep -qF "makepkg/namcap validation requires" "$tmp/out"; then
+  pass_msg "default validation fails closed when neither local Arch tools nor Docker image exist"
+else
+  fail_msg "default validation without --no-check" "unexpected error: $(cat "$tmp/out")"
+fi
+
+stub_local="$tmp/stub-local-arch"
+mkdir -p "$stub_local"
+cat > "$stub_local/makepkg" <<'EOF'
+#!/bin/sh
+[ "$1" = "--printsrcinfo" ] && echo "pkgbase = totaldrop" && exit 0
+exit 1
+EOF
+cat > "$stub_local/namcap" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$stub_local/makepkg" "$stub_local/namcap"
+if PATH="$stub_local:$PATH" sh "$prep" --pkgbuild "$tmp/stable.PKGBUILD" --tag "linux-v1.0.0" \
+  --source-sha256 "$src_sha" --out "$tmp/out-default-local" > "$tmp/out" 2>&1; then
+  pass_msg "default validation runs local makepkg --printsrcinfo and namcap when available"
+else
+  fail_msg "default validation local mode" "command failed"
   sed 's/^/     /' "$tmp/out"
 fi
 
