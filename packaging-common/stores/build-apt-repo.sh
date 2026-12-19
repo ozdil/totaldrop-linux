@@ -194,9 +194,13 @@ for rel in \
     die "refusing symlinked output path: $cand"
   fi
   if [ -e "$cand" ]; then
-    abs_cand=$(realpath -- "$cand")
-    case "$abs_debs/" in
-    "$abs_cand/"*) die "--debs directory ($debs_dir) must not reside inside output path $cand" ;;
+    case "$rel" in
+    "$pool_rel"|"dists/$suite")
+      abs_cand=$(realpath -- "$cand")
+      case "$abs_debs/" in
+      "$abs_cand/"*) die "--debs directory ($debs_dir) must not reside inside output path $cand" ;;
+      esac
+      ;;
     esac
   fi
 done

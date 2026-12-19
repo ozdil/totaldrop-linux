@@ -199,11 +199,15 @@ for old_arch in x86_64 aarch64 armv7h riscv64; do
   esac
 done
 
-# Clear known architecture subdirectories so stale packages never leak into the sync DB.
+# Reject symlinked architecture paths before deleting any output directory.
 for old_arch in x86_64 aarch64 armv7h riscv64; do
   if [ -L "$out_dir/$old_arch" ]; then
     die "refusing symlinked output path: $out_dir/$old_arch"
   fi
+done
+
+# Clear known architecture subdirectories so stale packages never leak into the sync DB.
+for old_arch in x86_64 aarch64 armv7h riscv64; do
   rm -rf -- "$out_dir/$old_arch"
 done
 

@@ -221,6 +221,17 @@ EOF
     --debs "$tmp/apt-stage/main/t/totaldrop" --out "$tmp/apt-sym-out" --unsigned
   [ -f "$tmp/apt-stage/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ] || \
     fail_msg "build-apt-repo symlinked pool" "deleted input .deb file"
+  mkdir -p "$tmp/apt-incoming-out/pool/incoming"
+  cp "$tmp/debs/totaldrop_${ver}-1_amd64.deb" "$tmp/apt-incoming-out/pool/incoming/"
+  if SOURCE_DATE_EPOCH=1700000000 sh "$here/build-apt-repo.sh" \
+    --debs "$tmp/apt-incoming-out/pool/incoming" --out "$tmp/apt-incoming-out" --unsigned > "$tmp/out" 2>&1 &&
+     [ -f "$tmp/apt-incoming-out/pool/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ] &&
+     [ -f "$tmp/apt-incoming-out/pool/incoming/totaldrop_${ver}-1_amd64.deb" ]; then
+    pass_msg "build-apt-repo.sh accepts --debs out/pool/incoming outside cleanup targets"
+  else
+    fail_msg "build-apt-repo.sh out/pool/incoming" "unexpectedly rejected input outside cleanup targets"
+    sed 's/^/     /' "$tmp/out"
+  fi
 fi
 
 # --- 4. Self-hosted multi-arch RPM repository ---
@@ -646,6 +657,13 @@ else
   fail_msg "build-arch-repo.sh 3-segment filename" "rejected valid stable filename"
   sed 's/^/     /' "$tmp/out"
 fi
+mkdir -p "$tmp/arch-preflight-out/x86_64" "$tmp/arch-preflight-target"
+: > "$tmp/arch-preflight-out/x86_64/keep.pkg.tar.zst"
+ln -s "$tmp/arch-preflight-target" "$tmp/arch-preflight-out/aarch64"
+expect_fail "build-arch-repo rejects symlinked aarch64 before deleting x86_64" "$here/build-arch-repo.sh" "refusing symlinked output path" \
+  --pkgs "$tmp/archpkgs-stable" --out "$tmp/arch-preflight-out" --unsigned --no-repo-add
+[ -f "$tmp/arch-preflight-out/x86_64/keep.pkg.tar.zst" ] || \
+  fail_msg "build-arch-repo symlink preflight" "deleted x86_64 before checking aarch64"
 
 # --- 5. Fedora COPR & openSUSE OBS ---
 co_out="$tmp/copr-obs"
