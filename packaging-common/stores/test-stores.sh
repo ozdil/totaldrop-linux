@@ -214,6 +214,13 @@ EOF
   expect_fail "build-apt-repo rejects corrupt .deb without wiping existing output" "$here/build-apt-repo.sh" "unsupported Debian architecture" \
     --debs "$tmp/debs-corrupt" --out "$apt_out" --unsigned
   [ -s "$apt_out/dists/stable/Release" ] || fail_msg "build-apt-repo corrupt .deb" "wiped previous Release file"
+  mkdir -p "$tmp/apt-stage/main/t/totaldrop" "$tmp/apt-sym-out"
+  cp "$tmp/debs/totaldrop_${ver}-1_amd64.deb" "$tmp/apt-stage/main/t/totaldrop/"
+  ln -s "$tmp/apt-stage" "$tmp/apt-sym-out/pool"
+  expect_fail "build-apt-repo rejects symlinked output pool parent without deleting inputs" "$here/build-apt-repo.sh" "refusing symlinked output path" \
+    --debs "$tmp/apt-stage/main/t/totaldrop" --out "$tmp/apt-sym-out" --unsigned
+  [ -f "$tmp/apt-stage/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ] || \
+    fail_msg "build-apt-repo symlinked pool" "deleted input .deb file"
 fi
 
 # --- 4. Self-hosted multi-arch RPM repository ---
@@ -357,6 +364,35 @@ EOF
       pass_msg "build-rpm-repo.sh unsigned opensuse preserves shared RPM-GPG-KEY-totaldrop for signed fedora"
     else
       fail_msg "build-rpm-repo.sh shared key preservation" "removed RPM-GPG-KEY-totaldrop needed by signed fedora"
+      sed 's/^/     /' "$tmp/out"
+    fi
+    # Sign opensuse with key A, then verify rebuilding fedora with key B fails
+    # BEFORE deleting or re-signing the existing fedora repository.
+    if PATH="$rpm_stub:$PATH" GNUPGHOME="$rpm_gnupg" SOURCE_DATE_EPOCH=1700000000 \
+       sh "$here/build-rpm-repo.sh" --rpms "$tmp/rpms" --distro opensuse \
+         --out "$rpm_signed" --gpg-key "$rpm_fpr" > "$tmp/out" 2>&1; then
+      rpm_gnupg2="$gnupg_tmp/rpm2"
+      mkdir -p "$rpm_gnupg2"
+      chmod 700 "$rpm_gnupg2"
+      if GNUPGHOME="$rpm_gnupg2" gpg --batch --passphrase '' \
+           --quick-generate-key "RPM Test 2 <rpm2@example.invalid>" ed25519 sign 1d >/dev/null 2>&1; then
+        rpm_fpr2=$(GNUPGHOME="$rpm_gnupg2" gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10; exit}')
+        if PATH="$rpm_stub:$PATH" GNUPGHOME="$rpm_gnupg2" SOURCE_DATE_EPOCH=1700000000 \
+           sh "$here/build-rpm-repo.sh" --rpms "$tmp/rpms" --distro fedora \
+             --out "$rpm_signed" --gpg-key "$rpm_fpr2" > "$tmp/out" 2>&1; then
+          fail_msg "build-rpm-repo.sh shared key mismatch" "unexpectedly succeeded with mismatched key B"
+        elif grep -qF "refusing to overwrite shared RPM-GPG-KEY-totaldrop" "$tmp/out" &&
+             GNUPGHOME="$rpm_gnupg" gpg --batch --verify "$rpm_signed/fedora/x86_64/repodata/repomd.xml.asc" "$rpm_signed/fedora/x86_64/repodata/repomd.xml" >/dev/null 2>&1; then
+          pass_msg "build-rpm-repo.sh rejects mismatched shared GPG key before replacing fedora output"
+        else
+          fail_msg "build-rpm-repo.sh shared key mismatch" "did not fail cleanly or wiped/re-signed fedora"
+          sed 's/^/     /' "$tmp/out"
+        fi
+      else
+        fail_msg "build-rpm-repo.sh second gpg keygen" "gpg --quick-generate-key failed"
+      fi
+    else
+      fail_msg "build-rpm-repo.sh signed opensuse setup" "failed"
       sed 's/^/     /' "$tmp/out"
     fi
   fi

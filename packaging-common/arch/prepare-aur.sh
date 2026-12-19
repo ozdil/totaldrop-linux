@@ -484,7 +484,7 @@ if [ -n "$verify_bin_pkg" ]; then
   if [ "$run_mode" = local ]; then
     cp "$abs_bin_dir/PKGBUILD" "$tmp_verify/PKGBUILD"
     cp "$abs_pkg" "$tmp_verify/$expected_name"
-    (cd "$tmp_verify" && CARCH=x86_64 makepkg -df --noconfirm >/dev/null)
+    (cd "$tmp_verify" && CARCH=x86_64 PKGEXT='.pkg.tar.zst' makepkg -df --noconfirm >/dev/null)
     built_pkg=$(find "$tmp_verify" -maxdepth 1 -type f -name 'totaldrop-bin-*.pkg.tar.zst' | head -n 1)
     [ -n "$built_pkg" ] || die "makepkg did not produce totaldrop-bin-*.pkg.tar.zst"
     "$check_namcap" --local "$built_pkg"
@@ -504,7 +504,7 @@ if [ -n "$verify_bin_pkg" ]; then
         cp /in/PKGBUILD /tmp/binbuild/PKGBUILD
         cp "/pkg/$1" "/tmp/binbuild/$1"
         chown -R builder /tmp/binbuild
-        su - builder -c "cd /tmp/binbuild && makepkg -df --noconfirm"
+        su - builder -c "cd /tmp/binbuild && PKGEXT=.pkg.tar.zst makepkg -df --noconfirm"
         cp /tmp/binbuild/totaldrop-bin-*.pkg.tar.zst /out/
         chown -R "$2:$3" /out
       ' sh "$expected_name" "$(id -u)" "$(id -g)" >/dev/null

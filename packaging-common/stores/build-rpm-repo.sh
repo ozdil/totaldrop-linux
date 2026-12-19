@@ -195,7 +195,34 @@ case "$abs_rpms/" in
 "$abs_out/$distro/"*) die "--rpms directory ($rpms_dir) must not reside inside output subtree $out_dir/$distro" ;;
 esac
 
+other_distro=opensuse
+[ "$distro" = opensuse ] && other_distro=fedora
+other_signed=0
+if [ -f "$out_dir/totaldrop-$other_distro.repo" ] && \
+   ! grep -qF "# NOTE: staged with --unsigned" "$out_dir/totaldrop-$other_distro.repo"; then
+  other_signed=1
+fi
+if [ -d "$out_dir/$other_distro" ] && \
+   find "$out_dir/$other_distro" -name 'repomd.xml.asc' -print -quit 2>/dev/null | grep -q .; then
+  other_signed=1
+fi
+
+if [ -n "$gpg_key" ]; then
+  gpg --batch --yes --export-options export-minimal --armor --export -- "$gpg_key" \
+    > "$tmp/RPM-GPG-KEY-totaldrop"
+  [ -s "$tmp/RPM-GPG-KEY-totaldrop" ] || die "exported empty RPM GPG key for $gpg_key"
+  if [ "$other_signed" -eq 1 ] && [ -f "$out_dir/RPM-GPG-KEY-totaldrop" ] && \
+     ! cmp -s "$tmp/RPM-GPG-KEY-totaldrop" "$out_dir/RPM-GPG-KEY-totaldrop"; then
+    die "refusing to overwrite shared RPM-GPG-KEY-totaldrop used by signed $other_distro repository in $out_dir"
+  fi
+  mkdir -p -- "$tmp/rpmdb"
+  rpm --dbpath "$tmp/rpmdb" --import "$tmp/RPM-GPG-KEY-totaldrop" >/dev/null
+fi
+
 # Clear previous distro outputs so stale RPMs never leak into repodata.
+if [ -L "$out_dir/$distro" ]; then
+  die "refusing symlinked output path: $out_dir/$distro"
+fi
 rm -rf -- "$out_dir/$distro"
 mkdir -p -- "$out_dir/$distro"
 
@@ -220,14 +247,6 @@ done
 [ "$staged_count" -ge 1 ] || die "no .rpm files were staged from $rpms_dir"
 
 arches=$(printf '%s\n' $arches | sort | tr '\n' ' ' | sed 's/ $//')
-
-if [ -n "$gpg_key" ]; then
-  gpg --batch --yes --export-options export-minimal --armor --export -- "$gpg_key" \
-    > "$tmp/RPM-GPG-KEY-totaldrop"
-  [ -s "$tmp/RPM-GPG-KEY-totaldrop" ] || die "exported empty RPM GPG key for $gpg_key"
-  mkdir -p -- "$tmp/rpmdb"
-  rpm --dbpath "$tmp/rpmdb" --import "$tmp/RPM-GPG-KEY-totaldrop" >/dev/null
-fi
 
 for arch in $arches; do
   arch_dir="$out_dir/$distro/$arch"
@@ -264,23 +283,7 @@ for arch in $arches; do
   fi
 done
 
-other_distro=opensuse
-[ "$distro" = opensuse ] && other_distro=fedora
-other_signed=0
-if [ -f "$out_dir/totaldrop-$other_distro.repo" ] && \
-   ! grep -qF "# NOTE: staged with --unsigned" "$out_dir/totaldrop-$other_distro.repo"; then
-  other_signed=1
-fi
-if [ -d "$out_dir/$other_distro" ] && \
-   find "$out_dir/$other_distro" -name 'repomd.xml.asc' -print -quit 2>/dev/null | grep -q .; then
-  other_signed=1
-fi
-
 if [ -n "$gpg_key" ]; then
-  if [ "$other_signed" -eq 1 ] && [ -f "$out_dir/RPM-GPG-KEY-totaldrop" ] && \
-     ! cmp -s "$tmp/RPM-GPG-KEY-totaldrop" "$out_dir/RPM-GPG-KEY-totaldrop"; then
-    die "refusing to overwrite shared RPM-GPG-KEY-totaldrop used by signed $other_distro repository in $out_dir"
-  fi
   atomic_install "$tmp/RPM-GPG-KEY-totaldrop" "$out_dir/RPM-GPG-KEY-totaldrop"
   repo_notice=""
 else
