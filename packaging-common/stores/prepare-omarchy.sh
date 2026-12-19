@@ -134,9 +134,14 @@ awk -v sum="$source_sha256" -v pv="$pkgver" '
     print "pkgver=" pv
     next
   }
+  in_arch {
+    if ($0 ~ /\)/) in_arch = 0
+    next
+  }
   /^arch=\(/ {
     n_arch++
     print "arch=(\047x86_64\047 \047aarch64\047)"
+    if ($0 !~ /\)/) in_arch = 1
     next
   }
   in_placeholder {
@@ -166,7 +171,7 @@ awk -v sum="$source_sha256" -v pv="$pkgver" '
     print
   }
   END {
-    if (in_placeholder || n_pv != 1 || n_arch != 1 || n_sum != 1) exit 1
+    if (in_arch || in_placeholder || n_pv != 1 || n_arch != 1 || n_sum != 1) exit 1
   }
 ' "$pkgbuild" > "$pkg_dir/PKGBUILD" || \
   die "$pkgbuild: expected exactly one pkgver=, arch=(...), and sha256sums placeholder block or sha256sums=('SKIP') line"
@@ -242,7 +247,7 @@ Staged for release \`$tag\` (\`pkgver=$pkgver\`, \`arch=('x86_64' 'aarch64')\`).
    \`\`\`sh
    git checkout -b add-totaldrop
    \`\`\`
-2. Copy \`pkgbuilds/totaldrop/\` into the repository root.
+2. Copy \`<out>/pkgbuilds/totaldrop/\` (including \`.omarchy/package.json\`) into \`pkgbuilds/totaldrop/\` at the repository root.
 3. Update \`release/owners.json\` (on Arch Linux, or copy the lines printed by CI's \`self-tests\`):
    \`\`\`sh
    bin/release-owners totaldrop
@@ -260,7 +265,7 @@ Staged for release \`$tag\` (\`pkgver=$pkgver\`, \`arch=('x86_64' 'aarch64')\`).
    \`\`\`
 6. Open a pull request against \`omacom/omarchy-pkgs\` \`master\` with only \`pkgbuilds/totaldrop/\` and \`release/owners.json\`.
    - Note: \`totaldrop\` is intentionally kept off \`release_ring: "fast"\` and declares \`"rebuild_on": ["qt6-base"]\` so its Qt 6 binary stays ABI-aligned across \`edge -> rc -> stable\`.
-   - Beta-to-stable transition: prerelease builds track \`^linux-v...-<pre>$\` with \`allow_prerelease: true\`. When TotalDrop cuts its first stable \`linux-vX.Y.Z\` release, re-run \`prepare-omarchy.sh --tag linux-vX.Y.Z\` and open a PR updating \`.omarchy/package.json\` to the stable pattern without \`allow_prerelease\`.
+   - Beta-to-stable transition: prerelease builds track \`^linux-v...-<pre>$\` with \`allow_prerelease: true\`. When TotalDrop cuts its first stable \`linux-vX.Y.Z\` release, re-run \`prepare-omarchy.sh --tag linux-vX.Y.Z --source-sha256 <sha256> --out staged/omarchy\` and open a PR updating \`.omarchy/package.json\` to the stable pattern without \`allow_prerelease\`.
    - Once merged and promoted, Omarchy users install TotalDrop directly from **Install > Package** or \`omarchy pkg add totaldrop\`.
 EOF
 

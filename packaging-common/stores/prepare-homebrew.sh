@@ -99,8 +99,8 @@ if [ -f "$root/Cargo.toml" ]; then
   fi
 fi
 
-linux_x64_name="totaldrop-cli-${ver}-x86_64-unknown-linux-musl.tar.gz"
-linux_arm64_name="totaldrop-cli-${ver}-aarch64-unknown-linux-musl.tar.gz"
+linux_x64_name="totaldrop-cli-${ver}-x86_64.tar.gz"
+linux_arm64_name="totaldrop-cli-${ver}-arm64.tar.gz"
 macos_uni_name="totaldrop-cli-${ver}-universal-apple-darwin.tar.gz"
 
 parsed=$(awk \

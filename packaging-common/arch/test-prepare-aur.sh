@@ -16,6 +16,11 @@ failed=0
 
 ver=$(sed -n 's/^_ver=\(.*\)$/\1/p' "$real_pb" | head -1)
 pkgver=$(printf '%s' "$ver" | tr '-' '_')
+recipe_x86_64=$(sed -n 's/^artifact_name = "\(.*\)"$/\1/p' "$here/../../subplatforms/arch/x86_64/RECIPE.toml" | head -1)
+[ "$recipe_x86_64" = "totaldrop-${ver}-x86_64.pkg.tar.zst" ] || {
+  echo "FAIL RECIPE.toml artifact_name mismatch: got '$recipe_x86_64'" >&2
+  exit 1
+}
 src_sha=1111111111111111111111111111111111111111111111111111111111111111
 bin_sha=2222222222222222222222222222222222222222222222222222222222222222
 
@@ -51,10 +56,10 @@ else
   sed 's/^/     /' "$tmp/out"
 fi
 
-# 2. Both totaldrop and totaldrop-bin via SHA256SUMS (with custom upstream pkgrel 2).
+# 2. Both totaldrop and totaldrop-bin via SHA256SUMS using RECIPE.toml artifact name.
 cat > "$tmp/SHA256SUMS" <<EOF
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  totaldrop_${ver}-1_amd64.deb
-$bin_sha  totaldrop-${pkgver}-2-x86_64.pkg.tar.zst
+$bin_sha  $recipe_x86_64
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  totaldrop-${ver}-x86_64.flatpak
 EOF
 
@@ -64,17 +69,16 @@ if sh "$prep" --tag "linux-v$ver" --source-sha256 "$src_sha" \
   bin_pb="$out2/totaldrop-bin/PKGBUILD"
   if grep -qxF "pkgname=totaldrop-bin" "$bin_pb" &&
      grep -qxF "_ver=$ver" "$bin_pb" &&
-     grep -qxF "_upstream_rel=2" "$bin_pb" &&
      grep -qxF "arch=('x86_64')" "$bin_pb" &&
      grep -qxF "provides=('totaldrop')" "$bin_pb" &&
      grep -qxF "conflicts=('totaldrop')" "$bin_pb" &&
      grep -qxF "sha256sums_x86_64=('$bin_sha')" "$bin_pb" &&
-     grep -qF "totaldrop-\$pkgver-\$_upstream_rel-\$CARCH.pkg.tar.zst" "$bin_pb" &&
+     grep -qF 'totaldrop-$_ver-$CARCH.pkg.tar.zst' "$bin_pb" &&
      grep -qE "'(gcc-libs|libgcc' 'libstdc\+\+)' 'glibc'" "$bin_pb" &&
      grep -qE "'(python-nautilus|nautilus-python):" "$bin_pb" &&
      grep -qF 'mv "$pkgdir/usr/share/licenses/totaldrop" "$pkgdir/usr/share/licenses/$pkgname"' "$bin_pb" &&
      ! grep -qF "SKIP" "$bin_pb"; then
-    pass_msg "SHA256SUMS staging writes totaldrop and totaldrop-bin PKGBUILDs"
+    pass_msg "SHA256SUMS staging writes totaldrop and totaldrop-bin PKGBUILDs matching RECIPE.toml"
   else
     fail_msg "SHA256SUMS staging" "missing expected lines in totaldrop-bin/PKGBUILD"
     sed 's/^/     /' "$bin_pb"
@@ -100,7 +104,6 @@ fi
 out3="$tmp/out3"
 if sh "$prep" --tag "linux-v$ver" --source-sha256 "$src_sha" \
   --bin-sha256 "$bin_sha" --out "$out3" --no-srcinfo > /dev/null 2>&1 &&
-  grep -qxF "_upstream_rel=1" "$out3/totaldrop-bin/PKGBUILD" &&
   grep -qxF "sha256sums_x86_64=('$bin_sha')" "$out3/totaldrop-bin/PKGBUILD"; then
   pass_msg "--bin-sha256 mode works"
 else
@@ -157,18 +160,17 @@ expect_fail "malformed SHA256SUMS line" "malformed SHA256SUMS line 1" \
   --tag "linux-v$ver" --source-sha256 "$src_sha" --sha256sums "$tmp/bad.sums" --out "$tmp/e11" --no-srcinfo
 
 cat > "$tmp/dup.sums" <<EOF
-$bin_sha  totaldrop-${pkgver}-1-x86_64.pkg.tar.zst
-$bin_sha  totaldrop-${pkgver}-1-x86_64.pkg.tar.zst
+$bin_sha  $recipe_x86_64
+$bin_sha  $recipe_x86_64
 EOF
 expect_fail "duplicate SHA256SUMS entry" "duplicate entry in SHA256SUMS" \
   --tag "linux-v$ver" --source-sha256 "$src_sha" --sha256sums "$tmp/dup.sums" --out "$tmp/e12" --no-srcinfo
 
-cat > "$tmp/two-arch.sums" <<EOF
+cat > "$tmp/old-fmt.sums" <<EOF
 $bin_sha  totaldrop-${pkgver}-1-x86_64.pkg.tar.zst
-$src_sha  totaldrop-${pkgver}-2-x86_64.pkg.tar.zst
 EOF
-expect_fail "multiple Arch packages in SHA256SUMS" "multiple x86_64 Arch packages" \
-  --tag "linux-v$ver" --source-sha256 "$src_sha" --sha256sums "$tmp/two-arch.sums" --out "$tmp/e13" --no-srcinfo
+expect_fail "legacy pkgrel Arch filename rejected" "no x86_64 Arch package found" \
+  --tag "linux-v$ver" --source-sha256 "$src_sha" --sha256sums "$tmp/old-fmt.sums" --out "$tmp/e13" --no-srcinfo
 
 # Broken source PKGBUILD missing sha256sums placeholder block / SKIP.
 awk '
@@ -200,17 +202,16 @@ arm64_sha=3333333333333333333333333333333333333333333333333333333333333333
 armv7_sha=4444444444444444444444444444444444444444444444444444444444444444
 riscv_sha=5555555555555555555555555555555555555555555555555555555555555555
 cat > "$tmp/multi.sums" <<EOF
-$bin_sha  totaldrop-${pkgver}-3-x86_64.pkg.tar.zst
-$arm64_sha  totaldrop-${pkgver}-3-aarch64.pkg.tar.zst
-$armv7_sha  totaldrop-${pkgver}-3-armv7h.pkg.tar.zst
-$riscv_sha  totaldrop-${pkgver}-3-riscv64.pkg.tar.zst
+$bin_sha  totaldrop-${ver}-x86_64.pkg.tar.zst
+$arm64_sha  totaldrop-${ver}-aarch64.pkg.tar.zst
+$armv7_sha  totaldrop-${ver}-armv7h.pkg.tar.zst
+$riscv_sha  totaldrop-${ver}-riscv64.pkg.tar.zst
 EOF
 out_multi="$tmp/out_multi"
 if sh "$prep" --tag "linux-v$ver" --source-sha256 "$src_sha" \
   --sha256sums "$tmp/multi.sums" --out "$out_multi" --no-srcinfo > "$tmp/out" 2>&1; then
   mb="$out_multi/totaldrop-bin/PKGBUILD"
   if grep -qxF "arch=('x86_64' 'aarch64' 'armv7h' 'riscv64')" "$mb" &&
-     grep -qxF "_upstream_rel=3" "$mb" &&
      grep -qxF "sha256sums_x86_64=('$bin_sha')" "$mb" &&
      grep -qxF "sha256sums_aarch64=('$arm64_sha')" "$mb" &&
      grep -qxF "sha256sums_armv7h=('$armv7_sha')" "$mb" &&
@@ -226,13 +227,17 @@ else
   sed 's/^/     /' "$tmp/out"
 fi
 
-# 8. Mismatched pkgrel across Arch architectures is rejected.
-cat > "$tmp/mismatch-rel.sums" <<EOF
-$bin_sha  totaldrop-${pkgver}-1-x86_64.pkg.tar.zst
-$arm64_sha  totaldrop-${pkgver}-2-aarch64.pkg.tar.zst
-EOF
-expect_fail "mismatched Arch pkgrel across architectures" "mismatched Arch pkgrel" \
-  --tag "linux-v$ver" --source-sha256 "$src_sha" --sha256sums "$tmp/mismatch-rel.sums" --out "$tmp/e15" --no-srcinfo
+# 8. --no-srcinfo rerun removes stale .SRCINFO files.
+printf 'stale srcinfo\n' > "$out_multi/totaldrop/.SRCINFO"
+printf 'stale bin srcinfo\n' > "$out_multi/totaldrop-bin/.SRCINFO"
+if sh "$prep" --tag "linux-v$ver" --source-sha256 "$src_sha" \
+  --sha256sums "$tmp/multi.sums" --out "$out_multi" --no-srcinfo > "$tmp/out" 2>&1 &&
+   [ ! -e "$out_multi/totaldrop/.SRCINFO" ] &&
+   [ ! -e "$out_multi/totaldrop-bin/.SRCINFO" ]; then
+  pass_msg "--no-srcinfo rerun removes stale .SRCINFO files"
+else
+  fail_msg "--no-srcinfo stale .SRCINFO cleanup" "stale .SRCINFO remained"
+fi
 
 # 9. Source-only rerun into an existing --out removes stale totaldrop-bin output.
 if sh "$prep" --tag "linux-v$ver" --source-sha256 "$src_sha" \

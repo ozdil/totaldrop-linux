@@ -181,11 +181,26 @@ atomic_install() {
   mv -fT -- "$stage" "$dst"
 }
 
+# Reject overlapping input and output cleanup subtrees before any rm -rf.
+mkdir -p -- "$out_dir"
+abs_rpms=$(realpath -- "$rpms_dir")
+abs_out=$(realpath -- "$out_dir")
+if [ "$abs_rpms" = "$abs_out" ]; then
+  die "--rpms directory ($rpms_dir) must not be the same as --out ($out_dir)"
+fi
+case "$abs_out/" in
+"$abs_rpms/"*) die "--out directory ($out_dir) must not reside inside --rpms ($rpms_dir)" ;;
+esac
+case "$abs_rpms/" in
+"$abs_out/$distro/"*) die "--rpms directory ($rpms_dir) must not reside inside output subtree $out_dir/$distro" ;;
+esac
+
 # Clear previous distro outputs so stale RPMs never leak into repodata.
 rm -rf -- "$out_dir/$distro"
 mkdir -p -- "$out_dir/$distro"
 
 arches=
+staged_count=0
 for rpm_path in "$rpms_dir"/*.rpm; do
   [ -f "$rpm_path" ] && [ ! -L "$rpm_path" ] || continue
   base=${rpm_path##*/}
@@ -196,11 +211,13 @@ for rpm_path in "$rpms_dir"/*.rpm; do
   cp -P -- "$rpm_path" "$staged"
   [ -f "$staged" ] && [ ! -L "$staged" ] || die "refusing symlinked or non-regular staged .rpm file: $base"
   touch -d "@$SOURCE_DATE_EPOCH" -- "$staged"
+  staged_count=$((staged_count + 1))
   case " $arches " in
   *" $arch "*) ;;
   *) arches="${arches:+$arches }$arch" ;;
   esac
 done
+[ "$staged_count" -ge 1 ] || die "no .rpm files were staged from $rpms_dir"
 
 arches=$(printf '%s\n' $arches | sort | tr '\n' ' ' | sed 's/ $//')
 
@@ -215,14 +232,16 @@ fi
 for arch in $arches; do
   arch_dir="$out_dir/$distro/$arch"
   if [ -n "$gpg_key" ]; then
-    # Clear any existing/mismatched signature, re-sign with SHA-256 using
-    # RPM 4.20+/6.0+-compatible `_gpg_sign_cmd_extra_args`, and verify signature
-    # bytes BEFORE createrepo_c computes repodata checksums.
+    # Clear any existing/mismatched signature, re-sign with SHA-256 setting
+    # both legacy `_gpg_name` and RPM 6 `_openpgp_sign_id` plus
+    # `_gpg_sign_cmd_extra_args`, and verify signature bytes BEFORE
+    # createrepo_c computes repodata checksums.
     for pkg in "$arch_dir"/*.rpm; do
       [ -f "$pkg" ] && [ ! -L "$pkg" ] || continue
       rpmsign --delsign -- "$pkg" >/dev/null
       rpmsign \
         --define "_gpg_name $gpg_key" \
+        --define "_openpgp_sign_id $gpg_key" \
         --define "_gpg_digest_algo sha256" \
         --define "_gpg_sign_cmd_extra_args --batch --no-verbose --no-armor --no-secmem-warning" \
         --addsign -- "$pkg" >/dev/null
@@ -245,11 +264,29 @@ for arch in $arches; do
   fi
 done
 
+other_distro=opensuse
+[ "$distro" = opensuse ] && other_distro=fedora
+other_signed=0
+if [ -f "$out_dir/totaldrop-$other_distro.repo" ] && \
+   ! grep -qF "# NOTE: staged with --unsigned" "$out_dir/totaldrop-$other_distro.repo"; then
+  other_signed=1
+fi
+if [ -d "$out_dir/$other_distro" ] && \
+   find "$out_dir/$other_distro" -name 'repomd.xml.asc' -print -quit 2>/dev/null | grep -q .; then
+  other_signed=1
+fi
+
 if [ -n "$gpg_key" ]; then
+  if [ "$other_signed" -eq 1 ] && [ -f "$out_dir/RPM-GPG-KEY-totaldrop" ] && \
+     ! cmp -s "$tmp/RPM-GPG-KEY-totaldrop" "$out_dir/RPM-GPG-KEY-totaldrop"; then
+    die "refusing to overwrite shared RPM-GPG-KEY-totaldrop used by signed $other_distro repository in $out_dir"
+  fi
   atomic_install "$tmp/RPM-GPG-KEY-totaldrop" "$out_dir/RPM-GPG-KEY-totaldrop"
   repo_notice=""
 else
-  rm -f -- "$out_dir/RPM-GPG-KEY-totaldrop"
+  if [ "$other_signed" -eq 0 ]; then
+    rm -f -- "$out_dir/RPM-GPG-KEY-totaldrop"
+  fi
   repo_notice="# NOTE: staged with --unsigned (dry-run/test); sign with --gpg-key before publishing.
 "
 fi

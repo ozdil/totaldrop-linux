@@ -22,8 +22,9 @@ submissions for every major Linux software store and package repository
   (`app.totaldrop.TotalDrop`), Omarchy Package Repository
   (`omacom/omarchy-pkgs`), Fedora COPR, openSUSE Build Service (OBS), and
   Alpine `aports` build from our exact tagged GitHub release archive on their
-  own infrastructure and sign with their own repository keys. Every such
-  recipe is also built or linted in our own CI on every PR.
+  own infrastructure and sign with their own repository keys. PR CI runs the
+  staging-script validation suites; tag staging runs `makepkg --printsrcinfo`
+  and `namcap` for AUR/Omarchy recipes.
 
 ## Store and Repository Matrix
 
@@ -37,7 +38,7 @@ submissions for every major Linux software store and package repository
 | **Self-Hosted Signed RPM Repo (`pkg.totaldrop.app/rpm`)** | Fedora, RHEL/Rocky/Alma, Nobara, openSUSE Tumbleweed/Leap (`dnf`/`zypper install totaldrop`) | Fedora: `x86_64`, `aarch64`, `ppc64le`, `s390x`; openSUSE: + `armv7hl`, `riscv64` | `packaging-common/stores/build-rpm-repo.sh` | CI-built `.rpm` + GPG `repomd.xml.asc` |
 | **Self-Hosted Signed Arch `pacman` Repo (`pkg.totaldrop.app/arch`)** | Arch Linux, EndeavourOS, CachyOS, Manjaro, Garuda, Omarchy (`pacman -S totaldrop`) | `x86_64`, `aarch64`, `armv7h`, `riscv64` | `packaging-common/stores/build-arch-repo.sh` | CI-built `.pkg.tar.zst` + GPG `totaldrop.db.sig` |
 | **Fedora COPR & openSUSE OBS** | `dnf copr enable` / `software.opensuse.org` one-click install | Distro-native build matrix | `packaging-common/stores/prepare-copr-obs.sh` | COPR / OBS build farm |
-| **Homebrew / Linuxbrew Tap (`totaldrop-app/homebrew-tap`)** | Linuxbrew (Fedora Silverblue, Bazzite, Bluefin, WSL, Ubuntu) & macOS (`brew install totaldrop-app/tap/totaldrop-cli`) | `x86_64`, `aarch64` Linux musl + universal macOS | `packaging-common/stores/prepare-homebrew.sh` | CI-built `cli-v*` archives |
+| **Homebrew / Linuxbrew Tap (`totaldrop-app/homebrew-tap`)** | Linuxbrew (Fedora Silverblue, Bazzite, Bluefin, WSL, Ubuntu) & macOS (`brew install totaldrop-app/tap/totaldrop-cli`) | `x86_64`, `arm64` Linux musl + optional universal macOS | `packaging-common/stores/prepare-homebrew.sh` | CI-built `cli-v*` archives |
 | **Nixpkgs (`pkgs/by-name/to/totaldrop/package.nix`)** | NixOS, Home Manager, `search.nixos.org` | All Linux platforms supported by Nixpkgs Qt 6 | `packaging-common/stores/prepare-community-stores.sh` | Nixpkgs / Hydra source build |
 | **Alpine `aports` (`testing/totaldrop/APKBUILD`)** | Alpine Linux, postmarketOS (`apk add totaldrop`) | `x86_64`, `aarch64`, `armv7`, `ppc64le`, `riscv64`, `loongarch64` | `packaging-common/stores/prepare-community-stores.sh` | Alpine builders |
 | **AppImageHub & Gear Lever / AM (AppMan)** | AppImageHub catalog, Gear Lever, AppImageLauncher, `am -i totaldrop` | `x86_64`, `aarch64`, `armhf` | `packaging-common/stores/prepare-community-stores.sh` | CI-built `.AppImage` |
@@ -45,13 +46,20 @@ submissions for every major Linux software store and package repository
 
 ## Automated Staging Workflow (`.github/workflows/channels.yml`)
 
+> **Dependency:** Tag/release staging depends on the combined `linux-v*` release
+> workflow publishing the GitHub Release, combined `SHA256SUMS`, and Sigstore
+> OIDC build provenance attestations (`pkg-*.yml` workflows currently run on
+> per-unit `linux-<format>-<arch>-v*` tags and upload workflow artifacts).
+
 Whenever a `linux-v*` GitHub Release is published (or triggered manually via
 `workflow_dispatch`), `.github/workflows/channels.yml`:
 
 1. Validates the release tag against strict `linux-v*` SemVer syntax (`cli-v*`
    and Homebrew tap releases belong to `totaldrop-app/totaldrop-cli-bsd`).
-2. Downloads the immutable GitHub tag archive and `SHA256SUMS`, computing exact
-   `SHA-256` and `SHA-512` checksums.
+2. Downloads the immutable GitHub tag archive and `SHA256SUMS`, computes exact
+   `SHA-256` and `SHA-512` checksums, and verifies the published `.pkg.tar.zst`
+   release assets against `SHA256SUMS` and `gh attestation verify` (Sigstore
+   OIDC build provenance) before staging.
 3. Stages verified submission bundles for AUR (`totaldrop` + multi-arch
    `totaldrop-bin`), Omarchy (`omacom/omarchy-pkgs`), Flathub, Fedora COPR,
    openSUSE OBS, Nixpkgs, Alpine `aports`, AppImageHub, and Snap Store.
@@ -105,10 +113,10 @@ Whenever a `linux-v*` GitHub Release is published (or triggered manually via
 - Reserve the `totaldrop` snap name exclusively under the official TotalDrop
   publisher account (ADR 0012).
 - Export a least-privilege upload token with
-  `snapcraft export-login --snaps=totaldrop --acls=package_upload,package_release`
+  `snapcraft export-login --snaps=totaldrop --acls=package_upload,package_release snapcraft.login`
   into the protected `linux-release` GitHub environment secret
   `SNAPCRAFT_STORE_CREDENTIALS`.
-- Upload our CI-built `.snap` artifact directly (`snapcraft upload --release=beta`).
+- Upload our CI-built `.snap` artifact directly (`snapcraft upload --release=beta "totaldrop_<ver>_amd64.snap"`).
 
 ### 5. Self-Hosted Signed APT, RPM, and Arch `pacman` Repositories (`pkg.totaldrop.app`)
 - Provision a dedicated offline-backed OpenPGP repository signing key (stored
@@ -138,9 +146,10 @@ Whenever a `linux-v*` GitHub Release is published (or triggered manually via
   `Formula/totaldrop-cli.rb` staged by `packaging-common/stores/prepare-homebrew.sh`
   (defaults to `totaldrop-app/totaldrop-cli-bsd` for `cli-v*` releases; uses a
   scoped GitHub App token in `cli-release` per ADR 0015).
-- **Nixpkgs:** Replace `lib.fakeHash` with `source_sri` and `cargo_hash`
-  computed via `nix-prefetch-github` and open a PR adding
-  `pkgs/by-name/to/totaldrop/package.nix` to `NixOS/nixpkgs`.
+- **Nixpkgs:** Replace `lib.fakeHash` for `hash` (`source_sri`) using
+  `nix-prefetch-github`, then run a Nix build with `cargoHash = lib.fakeHash`
+  to obtain the vendored Cargo dependency SRI hash separately, and open a PR
+  adding `pkgs/by-name/to/totaldrop/package.nix` to `NixOS/nixpkgs`.
 - **Alpine `aports`:** Open a GitLab MR adding `testing/totaldrop/APKBUILD`
   staged by `packaging-common/stores/prepare-community-stores.sh` to
   `alpine/aports` (once Alpine ships Rust >= `rust-toolchain.toml`).

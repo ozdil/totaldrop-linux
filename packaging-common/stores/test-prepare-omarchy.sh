@@ -144,4 +144,19 @@ expect_fail "rejects forbidden \${startdir:-...} expansion" "forbidden \$startdi
   --pkgbuild "$tmp/startdir-default.PKGBUILD" --tag "linux-v$ver" \
   --source-sha256 "$src_sha" --out "$tmp/bad6" --no-check
 
+# 4. Multiline arch=(...) array is replaced cleanly without leaving stray lines.
+awk '/^arch=\(/ { print "arch=("; print "  \047x86_64\047"; print "  \047aarch64\047"; print ")"; next } { print }' \
+  "$tmp/stable.PKGBUILD" > "$tmp/multiline-arch.PKGBUILD"
+out_ml="$tmp/out-ml"
+if sh "$prep" --pkgbuild "$tmp/multiline-arch.PKGBUILD" --tag "linux-v1.0.0" \
+  --source-sha256 "$src_sha" --out "$out_ml" --no-check > "$tmp/out" 2>&1 &&
+   grep -qxF "arch=('x86_64' 'aarch64')" "$out_ml/pkgbuilds/totaldrop/PKGBUILD" &&
+   ! grep -qE "^  '(x86_64|aarch64)'$" "$out_ml/pkgbuilds/totaldrop/PKGBUILD" &&
+   ! grep -qxF ")" "$out_ml/pkgbuilds/totaldrop/PKGBUILD"; then
+  pass_msg "multiline arch=(...) array replaced cleanly"
+else
+  fail_msg "multiline arch=(...) rewrite" "left stray lines or failed"
+  sed 's/^/     /' "$out_ml/pkgbuilds/totaldrop/PKGBUILD" 2>/dev/null || true
+fi
+
 exit $failed
