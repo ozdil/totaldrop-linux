@@ -229,7 +229,7 @@ expect fail "shallow clone" "shallow clone"
 # is skipped, so the release before it is the baseline.
 repo 0.1.0-beta.2
 tar -C "$src" -cf - ui-qt6-wayland/Cargo.toml rust-toolchain.toml .github \
-  packaging-common target-x86_64 target-arm64 target-riscv64 | tar -C "$r" -xf -
+  packaging-common target-x86_64 target-arm64 target-riscv64 subplatforms | tar -C "$r" -xf -
 commit "packaging"
 linux=$(sed -n 's/^version = "\(.*\)"/\1/p' "$r/ui-qt6-wayland/Cargo.toml" | head -1)
 release linux-v0.0.1-beta.1

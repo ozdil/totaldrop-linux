@@ -53,7 +53,7 @@ jobs:
         with:
           name: linux-flatpak-x86_64
           path: |
-            ${{ runner.temp }}/dist-flatpak-x86_64/app.totaldrop.TotalDrop-0.3.0-beta.6-x86_64.flatpak
+            ${{ runner.temp }}/dist-flatpak-x86_64/app.totaldrop.TotalDrop-0.3.0-beta.7-x86_64.flatpak
             ${{ runner.temp }}/dist-flatpak-x86_64/SHA256SUMS
           if-no-files-found: error
       # Sigstore OIDC build provenance attestation is intentionally disabled

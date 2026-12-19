@@ -6,8 +6,6 @@
 use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 
 fn main() {
-    println!("cargo::rustc-check-cfg=cfg(totaldrop_cargo_build)");
-    println!("cargo::rustc-cfg=totaldrop_cargo_build");
     let qml = [
         QmlFile::from("qml/Main.qml"),
         QmlFile::from("qml/Theme.qml").singleton(true),
@@ -23,6 +21,7 @@ fn main() {
         QmlFile::from("qml/Toggle.qml"),
         QmlFile::from("qml/Divider.qml"),
         QmlFile::from("qml/FocusScroller.qml"),
+        QmlFile::from("qml/StageHeading.qml"),
         QmlFile::from("qml/VerificationWords.qml"),
         QmlFile::from("qml/QrCode.qml"),
         QmlFile::from("qml/TransferProgress.qml"),

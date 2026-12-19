@@ -18,7 +18,7 @@
 
 Native Wayland Qt 6 desktop application (`totaldrop-desktop`) and command-line client (`totaldrop`) for **TotalDrop** — direct, end-to-end encrypted file, folder, and text transfers without accounts, sign-ups, or unencrypted cloud storage.
 
-Synced at upstream commit `ebe2b19` (`totaldrop-linux` `0.3.0-beta.6`, core workspace crates `0.2.0-beta.5`, Rust `1.99.1` / Edition `2024`).
+Synced at `totaldrop-app/totaldrop#860` (`6c4e73ef`, `totaldrop-linux` `0.3.0-beta.7`, core workspace crates `0.2.0-beta.6`, Rust `1.99.1` / Edition `2024`).
 
 ---
 

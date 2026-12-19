@@ -28,14 +28,15 @@ tar -C "$root" --exclude=./target --exclude=./dist --exclude=./.git \
 gzip -n "$work/$src.tar"
 
 docker run --rm --platform linux/arm64 -u "$(id -u):$(id -g)" \
-  -e HOME=/tmp -e SOURCE_DATE_EPOCH -v "$work:/w" "$image" sh -ec "
-  cd /w && tar xzf $src.tar.gz && cd $src
+  -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -e SOURCE_DATE_EPOCH \
+  -e "TD_SRC=$src" -v "$work:/w" "$image" sh -ec '
+  cd /w && tar xzf "$TD_SRC.tar.gz" && cd "$TD_SRC"
   cp -r packaging-common/debian debian
-  sed -i 's/^Architecture: .*/Architecture: arm64/' debian/control
+  sed -i '\''s/^Architecture: .*/Architecture: arm64/'\'' debian/control
   mkdir -p .cargo && cp target-arm64/cargo-config.toml .cargo/config.toml
   export RUSTUP_TOOLCHAIN=1.99.1
   dpkg-buildpackage -b -us -uc -aarm64
-  lintian --no-tag-display-limit ../*.deb || true"
+  lintian --no-tag-display-limit --fail-on error ../*.deb'
 
 cp "$work"/*.deb "$out/"
 ls -la "$out"

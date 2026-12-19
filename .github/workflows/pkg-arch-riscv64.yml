@@ -53,7 +53,7 @@ jobs:
         with:
           name: linux-arch-riscv64
           path: |
-            ${{ runner.temp }}/dist-arch-riscv64/totaldrop-0.3.0-beta.6-riscv64.pkg.tar.zst
+            ${{ runner.temp }}/dist-arch-riscv64/totaldrop-0.3.0-beta.7-riscv64.pkg.tar.zst
             ${{ runner.temp }}/dist-arch-riscv64/SHA256SUMS
           if-no-files-found: error
       # Sigstore OIDC build provenance attestation is intentionally disabled

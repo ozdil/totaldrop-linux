@@ -53,7 +53,7 @@ jobs:
         with:
           name: linux-deb-x86_64
           path: |
-            ${{ runner.temp }}/dist-deb-x86_64/totaldrop_0.3.0-beta.6_amd64.deb
+            ${{ runner.temp }}/dist-deb-x86_64/totaldrop_0.3.0-beta.7_amd64.deb
             ${{ runner.temp }}/dist-deb-x86_64/SHA256SUMS
           if-no-files-found: error
       # Sigstore OIDC build provenance attestation is intentionally disabled

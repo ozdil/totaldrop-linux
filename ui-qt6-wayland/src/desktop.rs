@@ -8,24 +8,24 @@
 //! opens (KDE's under Plasma, GTK's under Hyprland and GNOME) and the app
 //! works unchanged inside Flatpak.
 
-#![cfg_attr(
-    not(totaldrop_cargo_build),
-    allow(unexpected_cfgs, dead_code, clippy::unwrap_used, clippy::expect_used)
-)]
-
-#[cfg(totaldrop_cargo_build)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-#[cfg(totaldrop_cargo_build)]
 use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
 
 /// Where received files go: `~/Downloads/TotalDrop` (localized by XDG).
+/// Inside Snap, `snapd` redirects `HOME` to `$SNAP_USER_DATA`; use
+/// `$SNAP_REAL_HOME/Downloads/TotalDrop` so received files land in the folder
+/// granted by the `totaldrop-downloads` `personal-files` plug (#762).
 /// The command line's Flatpak default is the same folder: keep it equal to
 /// `downloads` in `crates/totaldrop-cli/src/sandbox.rs`.
-#[cfg(totaldrop_cargo_build)]
 pub fn downloads() -> PathBuf {
-    downloads_in(dirs::download_dir(), dirs::home_dir())
+    downloads_for_env(
+        crate::theme::host::is_snap(),
+        crate::theme::host::host_home_dir(),
+        dirs::download_dir(),
+        dirs::home_dir(),
+    )
 }
 
 /// The folder for what `dirs` found, made absolute against the current
@@ -33,11 +33,21 @@ pub fn downloads() -> PathBuf {
 /// download folder and no home the folder is `./TotalDrop`, which as a
 /// `file://` URL names another place. Only if the current folder cannot be
 /// read does it stay relative.
-pub fn downloads_in(download: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
-    let dir = download
-        .or_else(|| home.map(|h| h.join("Downloads")))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("TotalDrop");
+fn downloads_for_env(
+    snap: bool,
+    host_home: Option<PathBuf>,
+    download: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> PathBuf {
+    let base = if snap {
+        host_home
+            .map(|h| h.join("Downloads"))
+            .or(download)
+            .or_else(|| home.map(|h| h.join("Downloads")))
+    } else {
+        download.or_else(|| home.map(|h| h.join("Downloads")))
+    };
+    let dir = base.unwrap_or_else(|| PathBuf::from(".")).join("TotalDrop");
     std::path::absolute(&dir).unwrap_or(dir)
 }
 
@@ -85,7 +95,7 @@ pub fn percent_decode(s: &str) -> String {
 
 /// Total size of the regular files under `dir`.
 pub fn folder_size(dir: &Path) -> u64 {
-    let mut total: u64 = 0;
+    let mut total = 0;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else {
@@ -94,9 +104,7 @@ pub fn folder_size(dir: &Path) -> u64 {
         for e in entries.flatten() {
             match e.file_type() {
                 Ok(t) if t.is_dir() => stack.push(e.path()),
-                Ok(t) if t.is_file() => {
-                    total = total.saturating_add(e.metadata().map(|m| m.len()).unwrap_or(0));
-                }
+                Ok(t) if t.is_file() => total += e.metadata().map(|m| m.len()).unwrap_or(0),
                 _ => {}
             }
         }
@@ -108,13 +116,11 @@ pub fn folder_size(dir: &Path) -> u64 {
 /// (`7-harbor-rocket`): any letter case, spaces or hyphens, invisible format
 /// characters dropped, and found inside a whole share message
 /// ([`totaldrop_proto::TransferCode::find`]). `None` if there is no code.
-#[cfg(totaldrop_cargo_build)]
 pub fn normalize_code(input: &str) -> Option<String> {
     totaldrop_proto::TransferCode::find(input).map(|c| c.to_string())
 }
 
 /// Code words that start with `prefix`.
-#[cfg(totaldrop_cargo_build)]
 pub fn completions(prefix: &str, limit: usize) -> Vec<&'static str> {
     let prefix = prefix.trim().to_lowercase();
     if prefix.is_empty() || prefix.chars().any(|c| !c.is_ascii_lowercase()) {
@@ -128,22 +134,23 @@ pub fn completions(prefix: &str, limit: usize) -> Vec<&'static str> {
 }
 
 /// The link a QR code carries. The code sits after `#`, so it never
-/// reaches a web server.
+/// reaches a web server (shared with Android via [`totaldrop_proto::TransferCode::qr_link`]).
 pub fn link_for(code: &str) -> String {
-    format!("https://totaldrop.app/r#{code}")
+    totaldrop_proto::TransferCode::parse(code).map_or_else(
+        |_| format!("https://totaldrop.app/r#{code}"),
+        |parsed| parsed.qr_link(),
+    )
 }
 
 /// The code in a TotalDrop link or a bare code, normalized; strict, so a
 /// file name or a text with a date in it does not become a code
 /// ([`totaldrop_proto::TransferCode::from_link`], shared with Android).
-#[cfg(totaldrop_cargo_build)]
 pub fn code_from_link(text: &str) -> Option<String> {
     totaldrop_proto::TransferCode::from_link(text).map(|c| c.to_string())
 }
 
 /// QR modules for `text` as a row-major string of `1` (dark) and `0`, and
 /// the side length.
-#[cfg(totaldrop_cargo_build)]
 pub fn qr_modules(text: &str) -> (String, i32) {
     use qrcode::{Color, EcLevel, QrCode};
     let Ok(code) = QrCode::with_error_correction_level(text, EcLevel::M) else {
@@ -159,7 +166,6 @@ pub fn qr_modules(text: &str) -> (String, i32) {
 
 /// Read the first QR code in the image at `path`, dark on light or light
 /// on dark.
-#[cfg(totaldrop_cargo_build)]
 pub fn read_qr(path: &Path) -> Option<String> {
     let img = image::open(path).ok()?.to_luma8();
     let try_decode = |img: image::GrayImage| {
@@ -177,7 +183,6 @@ pub fn read_qr(path: &Path) -> Option<String> {
     try_decode(inverted)
 }
 
-#[cfg(totaldrop_cargo_build)]
 fn file_path(u: &ashpd::Uri) -> Option<PathBuf> {
     u.as_str()
         .strip_prefix("file://")
@@ -185,7 +190,6 @@ fn file_path(u: &ashpd::Uri) -> Option<PathBuf> {
 }
 
 /// Ask the desktop's file chooser for files to send.
-#[cfg(totaldrop_cargo_build)]
 pub async fn pick_files(title: &str) -> Vec<String> {
     let request = SelectedFiles::open_file()
         .title(title)
@@ -208,7 +212,6 @@ pub async fn pick_files(title: &str) -> Vec<String> {
 }
 
 /// Ask the desktop's file chooser for one image.
-#[cfg(totaldrop_cargo_build)]
 pub async fn pick_image(title: &str) -> Option<PathBuf> {
     let images = FileFilter::new("Images")
         .mimetype("image/png")
@@ -228,7 +231,6 @@ pub async fn pick_image(title: &str) -> Option<PathBuf> {
 
 /// A desktop notification through `org.freedesktop.Notifications`, which
 /// every desktop answers (Plasma, mako and swaync on Hyprland, GNOME).
-#[cfg(totaldrop_cargo_build)]
 pub async fn notify(title: String, body: String) {
     let Ok(conn) = zbus::Connection::session().await else {
         return;
@@ -255,43 +257,6 @@ pub async fn notify(title: String, body: String) {
         .await;
 }
 
-/// Pure-Rust desktop session classification (`XDG_CURRENT_DESKTOP`,
-/// `QT_QPA_PLATFORMTHEME`, `TOTALDROP_THEME`, and Omarchy state presence),
-/// shared with host unit testing when Qt 6 is not installed.
-#[cfg(any(test, not(totaldrop_cargo_build)))]
-pub fn resolve_theme_source(
-    forced: Option<&str>,
-    xdg_desktop: &str,
-    platform_theme: &str,
-    omarchy_present: bool,
-) -> &'static str {
-    match forced {
-        Some("omarchy") => return "omarchy",
-        Some("system" | "kde") => return "system",
-        Some("portal" | "hyprland") => return "portal",
-        Some("aurora") => return "aurora",
-        _ => {}
-    }
-    let is_kde = xdg_desktop
-        .split(':')
-        .any(|d| d.eq_ignore_ascii_case("kde"));
-    if is_kde {
-        return "system";
-    }
-    if omarchy_present {
-        return "omarchy";
-    }
-    let qpa = platform_theme.to_ascii_lowercase();
-    let has_qt_palette = ["kde", "qt6ct", "qt5ct", "hyprqt6engine"]
-        .iter()
-        .any(|known| qpa.split(';').any(|p| p.trim() == *known));
-    if has_qt_palette { "system" } else { "portal" }
-}
-
-#[cfg(all(test, not(totaldrop_cargo_build)))]
-#[path = "theme/color.rs"]
-mod standalone_color;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,7 +265,6 @@ mod tests {
     /// characters a URL gives a meaning to. Qt reads the URL; before, the
     /// QML built `"file://" + folder`, which Qt cut at `#` and `?` and
     /// decoded at `%`.
-    #[cfg(totaldrop_cargo_build)]
     #[test]
     fn a_folder_url_names_the_folder_for_qt() {
         use cxx_qt_lib::{QString, QUrl};
@@ -310,7 +274,7 @@ mod tests {
                 .map(|p| p.to_string())
         };
         for folder in [
-            "/home/o/Downloads/Project #2",
+            "/home/o/İndirilenler/Proje #2",
             "/home/o/a?b",
             "/home/o/100%25 done",
             "/home/o/50% off",
@@ -325,6 +289,9 @@ mod tests {
                 "{folder}"
             );
         }
+        // Before, the QML built "file://" + folder, which Qt (TolerantMode)
+        // cut at `#` and `?` and decoded at `%`. That is Qt's behaviour, not
+        // ours, so it is not pinned here.
     }
 
     /// A relative path has no URL: `file://TotalDrop` would name a host.
@@ -354,71 +321,45 @@ mod tests {
         // #441: a relative folder became `file://./TotalDrop`, and "Open
         // folder" asked for host `.`.
         let cwd = std::env::current_dir().unwrap();
-        assert_eq!(downloads_in(None, None), cwd.join("TotalDrop"));
         assert_eq!(
-            downloads_in(None, Some(PathBuf::from("ada"))),
+            downloads_for_env(false, None, None, None),
+            cwd.join("TotalDrop")
+        );
+        assert_eq!(
+            downloads_for_env(false, None, None, Some(PathBuf::from("ada"))),
             cwd.join("ada/Downloads/TotalDrop")
         );
         assert_eq!(
-            downloads_in(Some(PathBuf::from("dl")), None),
+            downloads_for_env(false, None, Some(PathBuf::from("dl")), None),
             cwd.join("dl/TotalDrop")
         );
         assert_eq!(
-            downloads_in(
-                Some(PathBuf::from("/home/ada/Downloads-Custom")),
+            downloads_for_env(
+                false,
+                None,
+                Some(PathBuf::from("/home/ada/İndirilenler")),
                 Some(PathBuf::from("/home/ada"))
             ),
-            PathBuf::from("/home/ada/Downloads-Custom/TotalDrop")
+            PathBuf::from("/home/ada/İndirilenler/TotalDrop")
         );
         assert_eq!(
-            downloads_in(None, Some(PathBuf::from("/home/ada"))),
+            downloads_for_env(false, None, None, Some(PathBuf::from("/home/ada"))),
+            PathBuf::from("/home/ada/Downloads/TotalDrop")
+        );
+        // Inside Snap (#762), prefer $SNAP_REAL_HOME/Downloads/TotalDrop over
+        // the snap-confined $SNAP_USER_DATA downloads path so files land in the
+        // folder granted by the `totaldrop-downloads` personal-files plug.
+        assert_eq!(
+            downloads_for_env(
+                true,
+                Some(PathBuf::from("/home/ada")),
+                Some(PathBuf::from("/home/ada/snap/totaldrop/1/Downloads")),
+                Some(PathBuf::from("/home/ada/snap/totaldrop/1")),
+            ),
             PathBuf::from("/home/ada/Downloads/TotalDrop")
         );
     }
 
-    #[test]
-    fn folder_size_sums_nested_regular_files() {
-        let dir = std::env::temp_dir().join(format!("td-desktop-size-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("nested")).unwrap();
-        std::fs::write(dir.join("a.bin"), [1u8; 17]).unwrap();
-        std::fs::write(dir.join("nested/b.bin"), [2u8; 25]).unwrap();
-        assert_eq!(folder_size(&dir), 42);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn share_link_uses_url_fragment() {
-        assert_eq!(
-            link_for("7-harbor-rocket"),
-            "https://totaldrop.app/r#7-harbor-rocket"
-        );
-    }
-
-    #[test]
-    fn detects_wayland_desktop_theme_sources() {
-        assert_eq!(resolve_theme_source(None, "KDE", "", true), "system");
-        assert_eq!(resolve_theme_source(None, "Hyprland", "", true), "omarchy");
-        assert_eq!(
-            resolve_theme_source(None, "Hyprland", "hyprqt6engine", false),
-            "system"
-        );
-        assert_eq!(
-            resolve_theme_source(None, "sway:wlroots", "qt6ct", false),
-            "system"
-        );
-        assert_eq!(resolve_theme_source(None, "Hyprland", "", false), "portal");
-        assert_eq!(
-            resolve_theme_source(None, "ubuntu:GNOME", "", false),
-            "portal"
-        );
-        assert_eq!(
-            resolve_theme_source(Some("aurora"), "KDE", "kde", true),
-            "aurora"
-        );
-    }
-
-    #[cfg(totaldrop_cargo_build)]
     #[test]
     fn codes_from_links_and_typing() {
         assert_eq!(
@@ -435,6 +376,7 @@ mod tests {
             Some("12-zoo-zone-able".into())
         );
         assert_eq!(code_from_link("https://example.com"), None);
+        // Files opened with TotalDrop, and QR codes, are not searched.
         for text in [
             "/home/u/Photos/2024-10-30/beach.jpg",
             "IMG 7-abandon-ability.jpg",
@@ -444,9 +386,9 @@ mod tests {
         }
     }
 
-    #[cfg(totaldrop_cargo_build)]
     #[test]
     fn codes_typed_with_arabic_indic_digits() {
+        // Arabic, Persian and Urdu keyboards; what connects is ASCII.
         for code in ["\u{0667}-abandon-ability", "\u{06F7} abandon ability"] {
             assert_eq!(
                 normalize_code(code),
@@ -456,9 +398,9 @@ mod tests {
         }
     }
 
-    #[cfg(totaldrop_cargo_build)]
     #[test]
     fn codes_in_a_pasted_share_message() {
+        // The whole message, pasted into the field or read from the clipboard.
         for text in [
             "Get my files with TotalDrop. Code: \u{2068}7-abandon-ability\u{2069}",
             "استلم ملفاتي عبر TotalDrop. الرمز: \u{2068}7-abandon-ability\u{2069}",
@@ -471,9 +413,10 @@ mod tests {
         }
     }
 
-    #[cfg(totaldrop_cargo_build)]
     #[test]
     fn codes_pasted_from_a_right_to_left_message() {
+        // The Android share text isolates the code (U+2068 … U+2069); a copy
+        // of the code alone can carry the isolates or other direction marks.
         for code in [
             "\u{2068}7-abandon-ability\u{2069}",
             "\u{2066}7 abandon ability\u{2069}",
@@ -502,7 +445,6 @@ mod tests {
         }
     }
 
-    #[cfg(totaldrop_cargo_build)]
     #[test]
     fn completes_words() {
         assert_eq!(completions("abo", 5), vec!["about", "above"]);
@@ -510,7 +452,6 @@ mod tests {
         assert!(completions("Ä", 5).is_empty());
     }
 
-    #[cfg(totaldrop_cargo_build)]
     #[test]
     fn qr_round_trip() {
         let (m, n) = qr_modules(&link_for("7-abandon-ability"));

@@ -53,7 +53,7 @@ jobs:
         with:
           name: linux-tar-gz-arm64
           path: |
-            ${{ runner.temp }}/dist-tar-gz-arm64/totaldrop-linux-0.3.0-beta.6-arm64.tar.gz
+            ${{ runner.temp }}/dist-tar-gz-arm64/totaldrop-linux-0.3.0-beta.7-arm64.tar.gz
             ${{ runner.temp }}/dist-tar-gz-arm64/SHA256SUMS
           if-no-files-found: error
       # Sigstore OIDC build provenance attestation is intentionally disabled

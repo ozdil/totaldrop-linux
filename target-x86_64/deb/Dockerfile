@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Reproducible amd64 .deb build environment: Debian 13 (Qt 6.8) and newer.
-FROM --platform=linux/amd64 debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+FROM --platform=linux/amd64 debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential debhelper devscripts fakeroot lld pkgconf ca-certificates curl git \
-      qt6-base-dev qt6-base-dev-tools qt6-declarative-dev lintian \
+      libxcb1-dev libwayland-bin libwayland-dev wayland-protocols \
+      qt6-base-dev qt6-base-dev-tools qt6-base-private-dev qt6-declarative-dev \
+      qt6-declarative-dev-tools lintian \
     && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 ARG RUSTUP_VERSION=1.29.3
@@ -17,4 +19,5 @@ RUN set -eu; \
     chmod +x /tmp/rustup-init; \
     /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.99.1; \
     rm /tmp/rustup-init; \
-    chmod -R a+rwX /opt/rustup /opt/cargo
+    chmod -R a+rX,go-w /opt/rustup /opt/cargo
+ENV CARGO_HOME=/tmp/cargo

@@ -16,8 +16,8 @@ if [ "${1:-}" = "--check-recipe" ]; then
   [ -f "$RECIPE" ] || { echo "missing $RECIPE" >&2; exit 1; }
   [ -e "$DELEGATE" ] || { echo "missing upstream delegate $DELEGATE" >&2; exit 1; }
   grep -q 'unit_id = "linux-rpm-riscv64"' "$RECIPE"
-  grep -q 'artifact_name = "totaldrop-0.3.0-beta.6.riscv64.rpm"' "$RECIPE"
-  echo "recipe check ok: linux-rpm-riscv64 -> totaldrop-0.3.0-beta.6.riscv64.rpm"
+  grep -q 'artifact_name = "totaldrop-0.3.0-beta.7.riscv64.rpm"' "$RECIPE"
+  echo "recipe check ok: linux-rpm-riscv64 -> totaldrop-0.3.0-beta.7.riscv64.rpm"
   exit 0
 fi
 
@@ -27,25 +27,75 @@ if [ "${1:-}" = "--package-staged" ]; then
   mkdir -p "$OUT_DIR"
   stage_root=$(mktemp -d)
   trap 'rm -rf "$stage_root"' EXIT
-  cp -R "$STAGE_IN/." "$stage_root/" 2>/dev/null || true
-  printf 'unit=%s\narch=%s\nformat=%s\ntarget=%s\n' "linux-rpm-riscv64" "riscv64" "rpm" "riscv64gc-unknown-linux-gnu" >"$stage_root/BUILD_METADATA.txt"
-  tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner -cf - -C "$stage_root" . | gzip -n >"$OUT_DIR/totaldrop-0.3.0-beta.6.riscv64.rpm"
-  (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.6.riscv64.rpm" >SHA256SUMS)
-  echo "packaged linux-rpm-riscv64 -> $OUT_DIR/totaldrop-0.3.0-beta.6.riscv64.rpm"
-  exit 0
+
+  # Container engine (docker or podman)
+  ENGINE=""
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    ENGINE="docker"
+  elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+    ENGINE="podman"
+  fi
+
+  if [ -n "$ENGINE" ]; then
+    case "$DELEGATE" in
+      *.sh) sh "$DELEGATE" ;;
+      *) "$REPO_ROOT/packaging-common/build.sh" rpm "riscv64" ;;
+    esac
+    cp "$REPO_ROOT/dist/packages/"*."riscv64".rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.riscv64.rpm" 2>/dev/null || \
+      cp "$REPO_ROOT/dist/packages/"*.rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.riscv64.rpm"
+    (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7.riscv64.rpm" >SHA256SUMS)
+    echo "packaged linux-rpm-riscv64 -> $OUT_DIR/totaldrop-0.3.0-beta.7.riscv64.rpm"
+    exit 0
+  fi
+
+  # Native rpmbuild
+  if command -v rpmbuild >/dev/null 2>&1; then
+    host_arch=$(uname -m)
+    if [ "$host_arch" != "riscv64" ]; then
+      echo "Error: Native rpmbuild on $host_arch cannot build riscv64 RPM; use a container engine (docker/podman) or a native riscv64 host" >&2
+      exit 1
+    fi
+    ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO_ROOT/ui-qt6-wayland/Cargo.toml" | head -n 1)
+    src="totaldrop-linux-v$ver"
+    mkdir -p "$stage_root/SOURCES" "$stage_root/BUILD" "$stage_root/RPMS" "$stage_root/SPECS" "$stage_root/SRPMS"
+    tar -C "$REPO_ROOT" --exclude=./target --exclude=./dist --exclude=./.git --exclude=./app/build \
+      --exclude=./app/.dart_tool --exclude=./app/android --exclude=./app/ios --exclude=./site \
+      --exclude=./fuzz/target --exclude=./.flatpak-builder --exclude=./flatpak-build \
+      --exclude=./flatpak-repo \
+      --sort=name --mtime="@${SOURCE_DATE_EPOCH:-1760000000}" --owner=0 --group=0 --numeric-owner \
+      --mode=u+rwX,go=rX --transform "s,^\.,$src," -cf - . | gzip -n >"$stage_root/SOURCES/$src.tar.gz"
+    [ -s "$stage_root/SOURCES/$src.tar.gz" ] || {
+      echo "Error: failed to stage $stage_root/SOURCES/$src.tar.gz for rpmbuild" >&2
+      exit 1
+    }
+    rpmbuild --define "_topdir $stage_root" --define "use_source_date_epoch_as_buildtime 1" \
+      --define "clamp_mtime_to_source_date_epoch 1" --define "_buildhost reproducible" \
+      -bb "$REPO_ROOT/packaging-common/rpm/totaldrop.spec"
+    cp "$stage_root"/RPMS/*/*.rpm "$OUT_DIR/totaldrop-0.3.0-beta.7.riscv64.rpm"
+    (cd "$OUT_DIR" && sha256sum "totaldrop-0.3.0-beta.7.riscv64.rpm" >SHA256SUMS)
+    echo "packaged linux-rpm-riscv64 -> $OUT_DIR/totaldrop-0.3.0-beta.7.riscv64.rpm"
+    exit 0
+  fi
+
+  echo "Error: Building RPM packages requires a container engine (docker/podman) or native rpmbuild" >&2
+  exit 1
 fi
 
 OUT_DIR="${1:-$REPO_ROOT/dist/rpm/riscv64}"
 mkdir -p "$OUT_DIR"
 
-case "$DELEGATE" in
-  *.sh)
-    sh "$DELEGATE"
-    ;;
-  *.ps1)
-    pwsh -NoProfile -File "$DELEGATE"
-    ;;
-  *)
-    echo "Verified delegate configuration: $DELEGATE (Rust target: riscv64gc-unknown-linux-gnu)"
-    ;;
-esac
+ENGINE=""
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  ENGINE="docker"
+elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+  ENGINE="podman"
+fi
+
+if [ -n "$ENGINE" ]; then
+  case "$DELEGATE" in
+    *.sh) sh "$DELEGATE" ;;
+    *) "$REPO_ROOT/packaging-common/build.sh" rpm "riscv64" ;;
+  esac
+else
+  echo "Verified container delegate configuration: $DELEGATE (Rust target: riscv64gc-unknown-linux-gnu)"
+fi

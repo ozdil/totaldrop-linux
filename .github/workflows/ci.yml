@@ -50,10 +50,6 @@ jobs:
           RUSTFLAGS: -D warnings
           TOTALDROP_REQUIRE_IPV6: "1"
         run: cargo test --locked
-      - name: Standalone Wayland desktop helper unit tests
-        run: |
-          rustc --edition 2024 --test ui-qt6-wayland/src/desktop.rs -o "$RUNNER_TEMP/td_linux_desktop_test"
-          "$RUNNER_TEMP/td_linux_desktop_test"
       - name: Version and toolchain synchronization check
         run: bash packaging-common/check-versions.sh
       - name: Packaging verifier self-tests (bash and dash)
@@ -64,8 +60,11 @@ jobs:
           dash packaging-common/test-check-versions.sh
           dash packaging-common/test-check-cli-version.sh
           dash packaging-common/test-check-package-contents.sh
-      - name: Nautilus extension tests
-        run: python3 -I packaging-common/linux/file-managers/test_totaldrop_nautilus.py
+      - name: File-manager extension & AppImage bundler tests
+        run: |
+          python3 -I packaging-common/linux/file-managers/test_totaldrop_nautilus.py
+          python3 -I packaging-common/linux/file-managers/test_totaldrop_caja.py
+          python3 -I packaging-common/appimage/test_bundle_runtime.py
       - name: Verify 16 isolated sub-platform x CPU units
         run: python3 tools/verify-subplatforms.py
       - name: Verify Linux desktop metadata, Kose SVGs & 16 Node 24 packaging workflows
@@ -80,14 +79,16 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm]
     # Debian 13 (Qt 6.8) multi-arch digest shared with packaging-common/containers/debian.Dockerfile:
     # totaldrop-linux targets Qt 6.8+, whereas Ubuntu 24.04 host apt ships Qt 6.4.
-    container: debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
     steps:
       - name: Install Qt 6 development packages, QML modules, and D-Bus
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential lld pkgconf ca-certificates curl git dbus \
-            qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools \
+            libxcb1-dev libwayland-bin libwayland-dev wayland-protocols \
+            qt6-base-dev qt6-base-dev-tools qt6-base-private-dev \
+            qt6-declarative-dev qt6-declarative-dev-tools \
             qml6-module-qtqml-workerscript qml6-module-qtquick qml6-module-qtquick-controls \
             qml6-module-qtquick-layouts qml6-module-qtquick-shapes qml6-module-qtquick-templates \
             qml6-module-qtquick-window qml6-module-qttest qt6-svg-plugins qt6-wayland
