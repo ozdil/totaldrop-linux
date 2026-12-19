@@ -148,6 +148,7 @@ LC_ALL=C
 export LC_ALL
 
 found=0
+arches=
 for deb in "$debs_dir"/*.deb "$debs_dir"/.*.deb; do
   [ -e "$deb" ] || [ -L "$deb" ] || continue
   found=1
@@ -158,29 +159,46 @@ for deb in "$debs_dir"/*.deb "$debs_dir"/.*.deb; do
   if [ -L "$deb" ] || [ ! -f "$deb" ]; then
     die "refusing symlinked or non-regular .deb file: $base"
   fi
-done
-[ "$found" -eq 1 ] || die "no .deb files found in $debs_dir"
-
-pool_rel="pool/$component/t/totaldrop"
-# Clear previous suite/pool outputs so stale packages never leak into Packages/Release.
-rm -rf -- "$out_dir/$pool_rel" "$out_dir/dists/$suite"
-mkdir -p -- "$out_dir/$pool_rel"
-
-arches=
-for deb in "$debs_dir"/*.deb; do
-  [ -f "$deb" ] || continue
-  base=${deb##*/}
-  arch=$(dpkg-deb -f -- "$deb" Architecture)
+  arch=$(dpkg-deb -f -- "$deb" Architecture 2>/dev/null || true)
   case $arch in
   amd64|arm64|armhf|ppc64el|riscv64|s390x|i386|all) ;;
   *) die "unsupported Debian architecture '$arch' in $base" ;;
   esac
-  cp -P -- "$deb" "$out_dir/$pool_rel/$base"
   case " $arches " in
   *" $arch "*) ;;
   *) arches="${arches:+$arches }$arch" ;;
   esac
 done
+[ "$found" -eq 1 ] || die "no .deb files found in $debs_dir"
+
+pool_rel="pool/$component/t/totaldrop"
+# Reject overlapping input and output cleanup subtrees before any rm -rf.
+mkdir -p -- "$out_dir"
+abs_debs=$(realpath -- "$debs_dir")
+abs_out=$(realpath -- "$out_dir")
+if [ "$abs_debs" = "$abs_out" ]; then
+  die "--debs directory ($debs_dir) must not be the same as --out ($out_dir)"
+fi
+case "$abs_out/" in
+"$abs_debs/"*) die "--out directory ($out_dir) must not reside inside --debs ($debs_dir)" ;;
+esac
+case "$abs_debs/" in
+"$abs_out/$pool_rel/"*) die "--debs directory ($debs_dir) must not reside inside output pool $out_dir/$pool_rel" ;;
+"$abs_out/dists/$suite/"*) die "--debs directory ($debs_dir) must not reside inside output suite $out_dir/dists/$suite" ;;
+esac
+
+# Clear previous suite/pool outputs so stale packages never leak into Packages/Release.
+rm -rf -- "$out_dir/$pool_rel" "$out_dir/dists/$suite"
+mkdir -p -- "$out_dir/$pool_rel"
+
+staged_count=0
+for deb in "$debs_dir"/*.deb; do
+  [ -f "$deb" ] || continue
+  base=${deb##*/}
+  cp -P -- "$deb" "$out_dir/$pool_rel/$base"
+  staged_count=$((staged_count + 1))
+done
+[ "$staged_count" -ge 1 ] || die "no .deb files were staged from $debs_dir"
 
 # Sort architectures canonically.
 arches=$(printf '%s\n' $arches | sort | tr '\n' ' ' | sed 's/ $//')

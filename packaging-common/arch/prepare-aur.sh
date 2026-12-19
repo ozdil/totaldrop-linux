@@ -224,7 +224,7 @@ if [ -n "$bin_sha256" ]; then
 elif [ -n "$sha256sums_file" ]; then
   [ -f "$sha256sums_file" ] || die "SHA256SUMS file not found: $sha256sums_file"
   want_bin=1
-  prefix="totaldrop-${pkgver}-"
+  prefix="totaldrop-${ver}-"
   parsed=$(awk -v prefix="$prefix" '
     BEGIN {
       valid["x86_64"] = 1; valid["aarch64"] = 1
@@ -253,33 +253,21 @@ elif [ -n "$sha256sums_file" ]; then
       ext = ".pkg.tar.zst"
       elen = length(ext)
       if (nlen > plen + elen && substr(name, 1, plen) == prefix && substr(name, nlen - elen + 1) == ext) {
-        mid = substr(name, plen + 1, nlen - plen - elen)
-        dash = index(mid, "-")
-        if (dash > 1) {
-          rel = substr(mid, 1, dash - 1)
-          arch = substr(mid, dash + 1)
-          if (rel ~ /^[1-9][0-9]*$/ && valid[arch]) {
-            if (arch_seen[arch]++) {
-              print "ERROR: multiple " arch " Arch packages found in SHA256SUMS" > "/dev/stderr"
-              exit 1
-            }
-            if (common_rel == "") {
-              common_rel = rel
-            } else if (rel != common_rel) {
-              print "ERROR: mismatched Arch pkgrel in SHA256SUMS (" common_rel " vs " rel " for " arch ")" > "/dev/stderr"
-              exit 1
-            }
-            arch_sum[arch] = sum
+        arch = substr(name, plen + 1, nlen - plen - elen)
+        if (valid[arch]) {
+          if (arch_seen[arch]++) {
+            print "ERROR: multiple " arch " Arch packages found in SHA256SUMS" > "/dev/stderr"
+            exit 1
           }
+          arch_sum[arch] = sum
         }
       }
     }
     END {
       if (!arch_seen["x86_64"]) {
-        print "ERROR: no x86_64 Arch package found in SHA256SUMS for " prefix "<pkgrel>-x86_64.pkg.tar.zst" > "/dev/stderr"
+        print "ERROR: no x86_64 Arch package found in SHA256SUMS for " prefix "x86_64.pkg.tar.zst" > "/dev/stderr"
         exit 1
       }
-      print "REL " common_rel
       for (i = 1; i <= 4; i++) {
         a = order[i]
         if (arch_seen[a]) {
@@ -291,8 +279,6 @@ elif [ -n "$sha256sums_file" ]; then
 
   while IFS=' ' read -r kind f1 f2; do
     case $kind in
-    REL)
-      upstream_rel=$f1 ;;
     ARCH)
       validate_sha256 "$f2" "SHA256SUMS $f1 Arch package checksum"
       bin_arches="${bin_arches:+$bin_arches }$f1"
@@ -371,7 +357,6 @@ pkgname=totaldrop-bin
 _ver=$ver
 pkgver=\${_ver//-/_}
 pkgrel=$pkgrel
-_upstream_rel=$upstream_rel
 $pkgdesc_line
 arch=($arch_list)
 $url_line
@@ -384,12 +369,12 @@ options=('!strip' '!debug')
 EOF
     for a in $bin_arches; do
       if [ "$a" = x86_64 ]; then
-        printf 'source_x86_64=("https://github.com/totaldrop-app/totaldrop-linux/releases/download/linux-v$_ver/totaldrop-$pkgver-$_upstream_rel-${arch[0]}.pkg.tar.zst")\n'
+        printf 'source_x86_64=("https://github.com/totaldrop-app/totaldrop-linux/releases/download/linux-v$_ver/totaldrop-$_ver-${arch[0]}.pkg.tar.zst")\n'
       else
-        printf 'source_%s=("https://github.com/totaldrop-app/totaldrop-linux/releases/download/linux-v$_ver/totaldrop-$pkgver-$_upstream_rel-%s.pkg.tar.zst")\n' "$a" "$a"
+        printf 'source_%s=("https://github.com/totaldrop-app/totaldrop-linux/releases/download/linux-v$_ver/totaldrop-$_ver-%s.pkg.tar.zst")\n' "$a" "$a"
       fi
     done
-    printf 'noextract=("totaldrop-$pkgver-$_upstream_rel-$CARCH.pkg.tar.zst")\n'
+    printf 'noextract=("totaldrop-$_ver-$CARCH.pkg.tar.zst")\n'
     for a in $bin_arches; do
       case $a in
       x86_64)  s=$bin_sha_x86_64 ;;
@@ -403,7 +388,7 @@ EOF
 
 package() {
   bsdtar --no-same-owner --exclude='.BUILDINFO' --exclude='.INSTALL' --exclude='.MTREE' --exclude='.PKGINFO' \
-    -xf "$srcdir/totaldrop-$pkgver-$_upstream_rel-$CARCH.pkg.tar.zst" -C "$pkgdir"
+    -xf "$srcdir/totaldrop-$_ver-$CARCH.pkg.tar.zst" -C "$pkgdir"
   mv "$pkgdir/usr/share/licenses/totaldrop" "$pkgdir/usr/share/licenses/$pkgname"
 }
 EOF
@@ -414,6 +399,7 @@ else
 fi
 
 if [ "$no_srcinfo" -eq 1 ]; then
+  rm -f -- "$out_dir/totaldrop/.SRCINFO" "$out_dir/totaldrop-bin/.SRCINFO"
   echo "staged PKGBUILD(s) in $out_dir (skipped .SRCINFO and namcap)"
   exit 0
 fi
@@ -492,13 +478,13 @@ fi
 if [ -n "$verify_bin_pkg" ]; then
   abs_pkg=$(realpath "$verify_bin_pkg")
   abs_bin_dir=$(realpath "$out_dir/totaldrop-bin")
-  expected_name="totaldrop-${pkgver}-${upstream_rel}-x86_64.pkg.tar.zst"
+  expected_name="totaldrop-${ver}-x86_64.pkg.tar.zst"
   tmp_verify=$(mktemp -d)
   trap 'rm -rf "$tmp_verify"' EXIT
   if [ "$run_mode" = local ]; then
     cp "$abs_bin_dir/PKGBUILD" "$tmp_verify/PKGBUILD"
     cp "$abs_pkg" "$tmp_verify/$expected_name"
-    (cd "$tmp_verify" && makepkg -df --noconfirm >/dev/null)
+    (cd "$tmp_verify" && CARCH=x86_64 makepkg -df --noconfirm >/dev/null)
     built_pkg=$(find "$tmp_verify" -maxdepth 1 -type f -name 'totaldrop-bin-*.pkg.tar.zst' | head -n 1)
     [ -n "$built_pkg" ] || die "makepkg did not produce totaldrop-bin-*.pkg.tar.zst"
     "$check_namcap" --local "$built_pkg"

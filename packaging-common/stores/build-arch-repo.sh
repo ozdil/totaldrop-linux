@@ -163,8 +163,8 @@ for pkg_path in "$pkgs_dir"/*.pkg.tar.zst "$pkgs_dir"/.*.pkg.tar.zst; do
     die "refusing symlinked or non-regular package file: $base"
   fi
   case $base in
-  ?*-?*-?*-?*.pkg.tar.zst) ;;
-  *) die "malformed Arch package filename (expected <name>-<ver>-<rel>-<arch>.pkg.tar.zst): $base" ;;
+  ?*-?*-?*.pkg.tar.zst) ;;
+  *) die "malformed Arch package filename (expected <name>-<ver>-[<rel>-]<arch>.pkg.tar.zst): $base" ;;
   esac
   stem=${base%.pkg.tar.zst}
   arch=${stem##*-}
@@ -183,8 +183,23 @@ for pkg_path in "$pkgs_dir"/*.pkg.tar.zst "$pkgs_dir"/.*.pkg.tar.zst; do
 done
 [ "$found" -eq 1 ] || die "no .pkg.tar.zst files found in $pkgs_dir"
 
-# Clear known architecture subdirectories so stale packages never leak into the sync DB.
+# Reject overlapping input and output cleanup subtrees before any rm -rf.
 mkdir -p -- "$out_dir"
+abs_pkgs=$(realpath -- "$pkgs_dir")
+abs_out=$(realpath -- "$out_dir")
+if [ "$abs_pkgs" = "$abs_out" ]; then
+  die "--pkgs directory ($pkgs_dir) must not be the same as --out ($out_dir)"
+fi
+case "$abs_out/" in
+"$abs_pkgs/"*) die "--out directory ($out_dir) must not reside inside --pkgs ($pkgs_dir)" ;;
+esac
+for old_arch in x86_64 aarch64 armv7h riscv64; do
+  case "$abs_pkgs/" in
+  "$abs_out/$old_arch/"*) die "--pkgs directory ($pkgs_dir) must not reside inside output subtree $out_dir/$old_arch" ;;
+  esac
+done
+
+# Clear known architecture subdirectories so stale packages never leak into the sync DB.
 for old_arch in x86_64 aarch64 armv7h riscv64; do
   rm -rf -- "$out_dir/$old_arch"
 done
@@ -198,6 +213,7 @@ atomic_install() {
 }
 
 arches=
+staged_count=0
 for pkg_path in "$pkgs_dir"/*.pkg.tar.zst; do
   [ -f "$pkg_path" ] && [ ! -L "$pkg_path" ] || continue
   base=${pkg_path##*/}
@@ -208,11 +224,13 @@ for pkg_path in "$pkgs_dir"/*.pkg.tar.zst; do
   cp -P -- "$pkg_path" "$staged"
   [ -f "$staged" ] && [ ! -L "$staged" ] || die "refusing symlinked or non-regular staged .pkg.tar.zst: $base"
   touch -d "@$SOURCE_DATE_EPOCH" -- "$staged"
+  staged_count=$((staged_count + 1))
   case " $arches " in
   *" $arch "*) ;;
   *) arches="${arches:+$arches }$arch" ;;
   esac
 done
+[ "$staged_count" -ge 1 ] || die "no .pkg.tar.zst files were staged from $pkgs_dir"
 
 arches=$(printf '%s\n' $arches | sort | tr '\n' ' ' | sed 's/ $//')
 

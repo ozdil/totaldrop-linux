@@ -9,6 +9,10 @@
 #
 # Note: Release tags staged via workflow_dispatch must contain
 # `packaging-common/stores/` (totaldrop-app/totaldrop-linux#11 / totaldrop-app/totaldrop#789).
+# Tag/release staging also depends on the combined `linux-v*` release workflow
+# having published the GitHub Release, combined `SHA256SUMS`, and Sigstore OIDC
+# build provenance attestations (`pkg-*.yml` workflows run on per-unit
+# `linux-<format>-<arch>-v*` tags and upload workflow artifacts).
 name: Channels
 
 on:
@@ -55,6 +59,9 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       kind: ${{ steps.meta.outputs.kind }}
@@ -124,6 +131,37 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           mkdir -p release-assets
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'SHA256SUMS' --dir release-assets
+          [ -s release-assets/SHA256SUMS ] || { echo "channels: empty SHA256SUMS" >&2; exit 1; }
+          awk '
+            { sub(/\r$/, "") }
+            $0 == "" { next }
+            $0 !~ /^[0-9a-f]{64} [ *][^[:space:]\/\\]+$/ {
+              print "channels: malformed SHA256SUMS line " NR > "/dev/stderr"
+              exit 1
+            }
+            {
+              name = substr($0, 67)
+              if (seen[name]++) {
+                print "channels: duplicate SHA256SUMS entry: " name > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' release-assets/SHA256SUMS
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.pkg.tar.zst' --dir release-assets
+          listed_pkgs=$(awk '{ sub(/\r$/, ""); if (NF >= 2 && $2 ~ /\.pkg\.tar\.zst$/) print substr($0, 67) }' release-assets/SHA256SUMS)
+          [ -n "$listed_pkgs" ] || { echo "channels: SHA256SUMS lists no .pkg.tar.zst assets" >&2; exit 1; }
+          set -f
+          for pkg in $listed_pkgs; do
+            [ -f "release-assets/$pkg" ] || { echo "channels: missing release asset $pkg" >&2; exit 1; }
+            expected=$(awk -v target="$pkg" '{ sub(/\r$/, ""); if (substr($0, 67) == target) { print substr($0, 1, 64); exit } }' release-assets/SHA256SUMS)
+            actual=$(sha256sum "release-assets/$pkg" | awk '{print $1}')
+            if [ "$actual" != "$expected" ]; then
+              echo "channels: SHA-256 mismatch for $pkg ($actual != $expected)" >&2
+              exit 1
+            fi
+            gh attestation verify "release-assets/$pkg" --repo "$GITHUB_REPOSITORY"
+          done
+          set +f
       - if: steps.meta.outputs.kind == 'linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

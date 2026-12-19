@@ -75,8 +75,8 @@ expect_fail "prepare-flathub rejects bad sha256" "$here/prepare-flathub.sh" "64 
 
 # --- 2. Homebrew / Linuxbrew tap staging ---
 cat > "$tmp/cli.sums" <<EOF
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  totaldrop-cli-$cli_ver-x86_64-unknown-linux-musl.tar.gz
-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  totaldrop-cli-$cli_ver-aarch64-unknown-linux-musl.tar.gz
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  totaldrop-cli-$cli_ver-x86_64.tar.gz
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  totaldrop-cli-$cli_ver-arm64.tar.gz
 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  totaldrop-cli-$cli_ver-universal-apple-darwin.tar.gz
 EOF
 hb_out="$tmp/homebrew"
@@ -85,6 +85,8 @@ if sh "$here/prepare-homebrew.sh" --tag "cli-v$cli_ver" --sha256sums "$tmp/cli.s
   if grep -qF 'class TotaldropCli < Formula' "$f" &&
      grep -qF "version \"$cli_ver\"" "$f" &&
      grep -qF "https://github.com/totaldrop-app/totaldrop-cli-bsd/releases/download/cli-v$cli_ver/" "$f" &&
+     grep -qF "totaldrop-cli-$cli_ver-x86_64.tar.gz" "$f" &&
+     grep -qF "totaldrop-cli-$cli_ver-arm64.tar.gz" "$f" &&
      grep -qF 'sha256 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$f" &&
      grep -qF 'sha256 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' "$f" &&
      grep -qF 'sha256 "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"' "$f"; then
@@ -104,8 +106,8 @@ expect_fail "prepare-homebrew rejects Cargo.toml version mismatch" "$here/prepar
   --tag "cli-v9.9.9" --sha256sums "$tmp/cli.sums" --out "$tmp/hb-bad-ver"
 expect_fail "prepare-homebrew rejects invalid --repo" "$here/prepare-homebrew.sh" "invalid --repo" \
   --tag "cli-v$cli_ver" --repo "../evil" --sha256sums "$tmp/cli.sums" --out "$tmp/hb-bad-repo"
-printf "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  totaldrop-cli-${cli_ver}-x86_64-unknown-linux-musl.tar.gz\n" > "$tmp/cli-missing-arm.sums"
-expect_fail "prepare-homebrew requires aarch64 linux musl" "$here/prepare-homebrew.sh" "aarch64-unknown-linux-musl" \
+printf "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  totaldrop-cli-${cli_ver}-x86_64.tar.gz\n" > "$tmp/cli-missing-arm.sums"
+expect_fail "prepare-homebrew requires arm64 linux archive" "$here/prepare-homebrew.sh" "totaldrop-cli-${cli_ver}-arm64.tar.gz" \
   --tag "cli-v$cli_ver" --sha256sums "$tmp/cli-missing-arm.sums" --out "$tmp/hb-bad2"
 
 # --- 3. Self-hosted signed multi-arch APT repository ---
@@ -205,6 +207,13 @@ EOF
     --debs "$tmp/debs" --out "$tmp/apt-bad1" --base-url "http://pkg.totaldrop.app/apt" --unsigned
   expect_fail "build-apt-repo requires gpg-key or unsigned" "$here/build-apt-repo.sh" "specify either" \
     --debs "$tmp/debs" --out "$tmp/apt-bad2"
+  expect_fail "build-apt-repo rejects overlapping --debs inside output pool" "$here/build-apt-repo.sh" "must not reside inside output pool" \
+    --debs "$apt_out/pool/main/t/totaldrop" --out "$apt_out" --unsigned
+  mkdir -p "$tmp/debs-corrupt"
+  printf 'not-a-deb' > "$tmp/debs-corrupt/totaldrop_0.3.0_amd64.deb"
+  expect_fail "build-apt-repo rejects corrupt .deb without wiping existing output" "$here/build-apt-repo.sh" "unsupported Debian architecture" \
+    --debs "$tmp/debs-corrupt" --out "$apt_out" --unsigned
+  [ -s "$apt_out/dists/stable/Release" ] || fail_msg "build-apt-repo corrupt .deb" "wiped previous Release file"
 fi
 
 # --- 4. Self-hosted multi-arch RPM repository ---
@@ -331,18 +340,29 @@ EOF
        sh "$here/build-rpm-repo.sh" --rpms "$tmp/rpms" --distro fedora \
          --out "$rpm_signed" --gpg-key "$rpm_fpr" > "$tmp/out" 2>&1 &&
        grep -qF "rpmsign --delsign" "$rpm_log" &&
+       grep -qF "_openpgp_sign_id" "$rpm_log" &&
        grep -qF "_gpg_sign_cmd_extra_args" "$rpm_log" &&
        grep -qF -- "--checksig" "$rpm_log" &&
        grep -qF -- "--set-timestamp-to-revision" "$rpm_log" &&
        [ -s "$rpm_signed/RPM-GPG-KEY-totaldrop" ] &&
        GNUPGHOME="$rpm_gnupg" gpg --batch --verify "$rpm_signed/fedora/x86_64/repodata/repomd.xml.asc" "$rpm_signed/fedora/x86_64/repodata/repomd.xml" >/dev/null 2>&1; then
-      pass_msg "build-rpm-repo.sh runs --delsign, RPM 6 _gpg_sign_cmd_extra_args, --checksig, and --set-timestamp-to-revision"
+      pass_msg "build-rpm-repo.sh runs --delsign, RPM 6 _openpgp_sign_id/_gpg_sign_cmd_extra_args, --checksig, and --set-timestamp-to-revision"
     else
       fail_msg "build-rpm-repo.sh signed integration" "failed"
       sed 's/^/     /' "$tmp/out"
     fi
+    if SOURCE_DATE_EPOCH=1700000000 sh "$here/build-rpm-repo.sh" \
+       --rpms "$tmp/rpms" --distro opensuse --out "$rpm_signed" --unsigned --no-createrepo > "$tmp/out" 2>&1 &&
+       [ -s "$rpm_signed/RPM-GPG-KEY-totaldrop" ]; then
+      pass_msg "build-rpm-repo.sh unsigned opensuse preserves shared RPM-GPG-KEY-totaldrop for signed fedora"
+    else
+      fail_msg "build-rpm-repo.sh shared key preservation" "removed RPM-GPG-KEY-totaldrop needed by signed fedora"
+      sed 's/^/     /' "$tmp/out"
+    fi
   fi
 fi
+expect_fail "build-rpm-repo rejects overlapping --rpms inside output subtree" "$here/build-rpm-repo.sh" "must not reside inside output subtree" \
+  --rpms "$rpm_out/fedora/x86_64" --distro fedora --out "$rpm_out" --unsigned --no-createrepo
 
 # --- 4b. Self-hosted multi-arch Arch Linux pacman repository ---
 mkdir -p "$tmp/archpkgs"
@@ -578,6 +598,18 @@ mkdir -p "$tmp/archpkgs-nl"
 : > "$tmp/archpkgs-nl/totaldrop-1.0-1-x86_64.pkg.tar.zst${nl}totaldrop-9.9-1-x86_64.pkg.tar.zst"
 expect_fail "build-arch-repo rejects newline-in-filename PoC" "$here/build-arch-repo.sh" "unsafe .pkg.tar.zst filename" \
   --pkgs "$tmp/archpkgs-nl" --out "$tmp/arch-bad-nl" --unsigned --no-repo-add
+expect_fail "build-arch-repo rejects overlapping --pkgs inside output subtree" "$here/build-arch-repo.sh" "must not reside inside output subtree" \
+  --pkgs "$arch_out/x86_64" --out "$arch_out" --unsigned --no-repo-add
+mkdir -p "$tmp/archpkgs-stable"
+printf 'arch = x86_64\n' > "$tmp/archpkgs-stable/totaldrop-1.0.0-x86_64.pkg.tar.zst"
+if SOURCE_DATE_EPOCH=1700000000 sh "$here/build-arch-repo.sh" \
+  --pkgs "$tmp/archpkgs-stable" --out "$tmp/arch-stable" --unsigned --no-repo-add > "$tmp/out" 2>&1 &&
+   [ -f "$tmp/arch-stable/x86_64/totaldrop-1.0.0-x86_64.pkg.tar.zst" ]; then
+  pass_msg "build-arch-repo.sh accepts RECIPE.toml 3-segment stable package filename"
+else
+  fail_msg "build-arch-repo.sh 3-segment filename" "rejected valid stable filename"
+  sed 's/^/     /' "$tmp/out"
+fi
 
 # --- 5. Fedora COPR & openSUSE OBS ---
 co_out="$tmp/copr-obs"
