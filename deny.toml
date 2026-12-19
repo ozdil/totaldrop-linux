@@ -36,6 +36,13 @@ allow = [
 exceptions = [
     { allow = ["GPL-3.0-or-later"], crate = "totaldrop-cli" },
     { allow = ["GPL-3.0-or-later"], crate = "totaldrop-linux" },
+    # Server crates pulled strictly as [dev-dependencies] of totaldrop-cli for
+    # loopback integration tests (crates/totaldrop-cli/tests/end_to_end.rs).
+    # `[graph] all-features = true` traverses workspace dev-dependencies,
+    # while neither crate is ever linked into shipped `totaldrop` or
+    # `totaldrop-desktop` binaries.
+    { allow = ["AGPL-3.0-or-later"], crate = "totaldrop-rendezvous" },
+    { allow = ["AGPL-3.0-or-later"], crate = "totaldrop-relay" },
     # Through dirs, only in the Linux app and CLI (GPL-3.0-or-later). MPL-2.0 is
     # file-level copyleft and compatible with the GPL; it never reaches the
     # MIT/Apache protocol crates.
