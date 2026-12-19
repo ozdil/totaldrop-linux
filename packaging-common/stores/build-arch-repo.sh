@@ -201,6 +201,9 @@ done
 
 # Clear known architecture subdirectories so stale packages never leak into the sync DB.
 for old_arch in x86_64 aarch64 armv7h riscv64; do
+  if [ -L "$out_dir/$old_arch" ]; then
+    die "refusing symlinked output path: $out_dir/$old_arch"
+  fi
   rm -rf -- "$out_dir/$old_arch"
 done
 

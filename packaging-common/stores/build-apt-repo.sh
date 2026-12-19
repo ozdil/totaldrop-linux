@@ -186,6 +186,20 @@ case "$abs_debs/" in
 "$abs_out/$pool_rel/"*) die "--debs directory ($debs_dir) must not reside inside output pool $out_dir/$pool_rel" ;;
 "$abs_out/dists/$suite/"*) die "--debs directory ($debs_dir) must not reside inside output suite $out_dir/dists/$suite" ;;
 esac
+for rel in \
+  "pool" "pool/$component" "pool/$component/t" "$pool_rel" \
+  "dists" "dists/$suite"; do
+  cand="$out_dir/$rel"
+  if [ -L "$cand" ]; then
+    die "refusing symlinked output path: $cand"
+  fi
+  if [ -e "$cand" ]; then
+    abs_cand=$(realpath -- "$cand")
+    case "$abs_debs/" in
+    "$abs_cand/"*) die "--debs directory ($debs_dir) must not reside inside output path $cand" ;;
+    esac
+  fi
+done
 
 # Clear previous suite/pool outputs so stale packages never leak into Packages/Release.
 rm -rf -- "$out_dir/$pool_rel" "$out_dir/dists/$suite"
