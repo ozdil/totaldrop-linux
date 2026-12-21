@@ -209,7 +209,6 @@ depends_block=$(extract_array "$pkgbuild" depends) || die "$pkgbuild: expected e
 optdepends_block=$(extract_array "$pkgbuild" optdepends) || die "$pkgbuild: expected exactly one optdepends=(...) array"
 
 pkgver=$(printf '%s' "$ver" | LC_ALL=C tr '-' '_')
-upstream_rel=$pkgrel
 want_bin=0
 bin_arches=
 bin_sha_x86_64=

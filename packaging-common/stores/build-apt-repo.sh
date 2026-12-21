@@ -15,7 +15,7 @@
 #     [--gpg-key <40-hex-fpr>[!] | --unsigned]
 #
 # Output layout:
-#   <out>/pool/<component>/t/totaldrop/*.deb
+#   <out>/pool/<suite>/<component>/t/totaldrop/*.deb
 #   <out>/dists/<suite>/<component>/binary-<arch>/Packages
 #   <out>/dists/<suite>/<component>/binary-<arch>/Packages.gz
 #   <out>/dists/<suite>/Release
@@ -171,7 +171,7 @@ for deb in "$debs_dir"/*.deb "$debs_dir"/.*.deb; do
 done
 [ "$found" -eq 1 ] || die "no .deb files found in $debs_dir"
 
-pool_rel="pool/$component/t/totaldrop"
+pool_rel="pool/$suite/$component/t/totaldrop"
 # Reject overlapping input and output cleanup subtrees before any rm -rf.
 mkdir -p -- "$out_dir"
 abs_debs=$(realpath -- "$debs_dir")
@@ -187,7 +187,7 @@ case "$abs_debs/" in
 "$abs_out/dists/$suite/"*) die "--debs directory ($debs_dir) must not reside inside output suite $out_dir/dists/$suite" ;;
 esac
 for rel in \
-  "pool" "pool/$component" "pool/$component/t" "$pool_rel" \
+  "pool" "pool/$suite" "pool/$suite/$component" "pool/$suite/$component/t" "$pool_rel" \
   "dists" "dists/$suite"; do
   cand="$out_dir/$rel"
   if [ -L "$cand" ]; then
