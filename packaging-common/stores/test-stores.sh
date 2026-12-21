@@ -208,28 +208,42 @@ EOF
   expect_fail "build-apt-repo requires gpg-key or unsigned" "$here/build-apt-repo.sh" "specify either" \
     --debs "$tmp/debs" --out "$tmp/apt-bad2"
   expect_fail "build-apt-repo rejects overlapping --debs inside output pool" "$here/build-apt-repo.sh" "must not reside inside output pool" \
-    --debs "$apt_out/pool/main/t/totaldrop" --out "$apt_out" --unsigned
+    --debs "$apt_out/pool/stable/main/t/totaldrop" --out "$apt_out" --unsigned
   mkdir -p "$tmp/debs-corrupt"
   printf 'not-a-deb' > "$tmp/debs-corrupt/totaldrop_0.3.0_amd64.deb"
   expect_fail "build-apt-repo rejects corrupt .deb without wiping existing output" "$here/build-apt-repo.sh" "unsupported Debian architecture" \
     --debs "$tmp/debs-corrupt" --out "$apt_out" --unsigned
   [ -s "$apt_out/dists/stable/Release" ] || fail_msg "build-apt-repo corrupt .deb" "wiped previous Release file"
-  mkdir -p "$tmp/apt-stage/main/t/totaldrop" "$tmp/apt-sym-out"
-  cp "$tmp/debs/totaldrop_${ver}-1_amd64.deb" "$tmp/apt-stage/main/t/totaldrop/"
+  mkdir -p "$tmp/apt-stage/stable/main/t/totaldrop" "$tmp/apt-sym-out"
+  cp "$tmp/debs/totaldrop_${ver}-1_amd64.deb" "$tmp/apt-stage/stable/main/t/totaldrop/"
   ln -s "$tmp/apt-stage" "$tmp/apt-sym-out/pool"
   expect_fail "build-apt-repo rejects symlinked output pool parent without deleting inputs" "$here/build-apt-repo.sh" "refusing symlinked output path" \
-    --debs "$tmp/apt-stage/main/t/totaldrop" --out "$tmp/apt-sym-out" --unsigned
-  [ -f "$tmp/apt-stage/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ] || \
+    --debs "$tmp/apt-stage/stable/main/t/totaldrop" --out "$tmp/apt-sym-out" --unsigned
+  [ -f "$tmp/apt-stage/stable/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ] || \
     fail_msg "build-apt-repo symlinked pool" "deleted input .deb file"
   mkdir -p "$tmp/apt-incoming-out/pool/incoming"
   cp "$tmp/debs/totaldrop_${ver}-1_amd64.deb" "$tmp/apt-incoming-out/pool/incoming/"
   if SOURCE_DATE_EPOCH=1700000000 sh "$here/build-apt-repo.sh" \
     --debs "$tmp/apt-incoming-out/pool/incoming" --out "$tmp/apt-incoming-out" --unsigned > "$tmp/out" 2>&1 &&
-     [ -f "$tmp/apt-incoming-out/pool/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ] &&
+     [ -f "$tmp/apt-incoming-out/pool/stable/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ] &&
      [ -f "$tmp/apt-incoming-out/pool/incoming/totaldrop_${ver}-1_amd64.deb" ]; then
     pass_msg "build-apt-repo.sh accepts --debs out/pool/incoming outside cleanup targets"
   else
     fail_msg "build-apt-repo.sh out/pool/incoming" "unexpectedly rejected input outside cleanup targets"
+    sed 's/^/     /' "$tmp/out"
+  fi
+  apt_multi="$tmp/apt-multi"
+  if SOURCE_DATE_EPOCH=1700000000 sh "$here/build-apt-repo.sh" \
+    --debs "$tmp/debs" --out "$apt_multi" --suite stable --unsigned > "$tmp/out" 2>&1 &&
+     SOURCE_DATE_EPOCH=1700000000 sh "$here/build-apt-repo.sh" \
+    --debs "$tmp/debs" --out "$apt_multi" --suite beta --unsigned > "$tmp/out" 2>&1 &&
+     [ -s "$apt_multi/dists/stable/Release" ] &&
+     [ -f "$apt_multi/pool/stable/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ] &&
+     [ -s "$apt_multi/dists/beta/Release" ] &&
+     [ -f "$apt_multi/pool/beta/main/t/totaldrop/totaldrop_${ver}-1_amd64.deb" ]; then
+    pass_msg "build-apt-repo.sh preserves stable suite and pool when building beta"
+  else
+    fail_msg "build-apt-repo.sh multi-suite" "building beta did not preserve stable suite/pool"
     sed 's/^/     /' "$tmp/out"
   fi
 fi

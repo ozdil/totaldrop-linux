@@ -47,9 +47,10 @@ submissions for every major Linux software store and package repository
 ## Automated Staging Workflow (`.github/workflows/channels.yml`)
 
 > **Dependency:** Tag/release staging depends on the combined `linux-v*` release
-> workflow publishing the GitHub Release, combined `SHA256SUMS`, and Sigstore
-> OIDC build provenance attestations (`pkg-*.yml` workflows currently run on
-> per-unit `linux-<format>-<arch>-v*` tags and upload workflow artifacts).
+> workflow (`.github/workflows/linux-release.yml`) publishing the GitHub Release,
+> combined `SHA256SUMS`, and Sigstore OIDC build provenance attestations
+> (`pkg-*.yml` workflows currently run on per-unit `linux-<format>-<arch>-v*`
+> tags and upload workflow artifacts).
 
 Whenever a `linux-v*` GitHub Release is published (or triggered manually via
 `workflow_dispatch`), `.github/workflows/channels.yml`:
@@ -58,8 +59,9 @@ Whenever a `linux-v*` GitHub Release is published (or triggered manually via
    and Homebrew tap releases belong to `totaldrop-app/totaldrop-cli-bsd`).
 2. Downloads the immutable GitHub tag archive and `SHA256SUMS`, computes exact
    `SHA-256` and `SHA-512` checksums, and verifies the published `.pkg.tar.zst`
-   release assets against `SHA256SUMS` and `gh attestation verify` (Sigstore
-   OIDC build provenance) before staging.
+   release assets against `SHA256SUMS` and `gh attestation verify` pinned to
+   `--source-digest` and `--signer-workflow` (`.github/workflows/linux-release.yml`)
+   before staging.
 3. Stages verified submission bundles for AUR (`totaldrop` + multi-arch
    `totaldrop-bin`), Omarchy (`omacom/omarchy-pkgs`), Flathub, Fedora COPR,
    openSUSE OBS, Nixpkgs, Alpine `aports`, AppImageHub, and Snap Store.

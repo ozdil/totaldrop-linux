@@ -10,9 +10,10 @@
 # Note: Release tags staged via workflow_dispatch must contain
 # `packaging-common/stores/` (totaldrop-app/totaldrop-linux#11 / totaldrop-app/totaldrop#789).
 # Tag/release staging also depends on the combined `linux-v*` release workflow
-# having published the GitHub Release, combined `SHA256SUMS`, and Sigstore OIDC
-# build provenance attestations (`pkg-*.yml` workflows run on per-unit
-# `linux-<format>-<arch>-v*` tags and upload workflow artifacts).
+# (`.github/workflows/linux-release.yml`) having published the GitHub Release,
+# combined `SHA256SUMS`, and Sigstore OIDC build provenance attestations
+# (`pkg-*.yml` workflows run on per-unit `linux-<format>-<arch>-v*` tags and
+# upload workflow artifacts).
 name: Channels
 
 on:
@@ -159,7 +160,10 @@ jobs:
               echo "channels: SHA-256 mismatch for $pkg ($actual != $expected)" >&2
               exit 1
             fi
-            gh attestation verify "release-assets/$pkg" --repo "$GITHUB_REPOSITORY"
+            gh attestation verify "release-assets/$pkg" \
+              --repo "$GITHUB_REPOSITORY" \
+              --source-digest "$commit_sha" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/linux-release.yml"
           done
           set +f
       - if: steps.meta.outputs.kind == 'linux'
@@ -248,4 +252,5 @@ jobs:
         with:
           name: totaldrop-linux-store-bundles-${{ needs.resolve.outputs.tag }}
           path: staged/
+          include-hidden-files: true
           if-no-files-found: error
