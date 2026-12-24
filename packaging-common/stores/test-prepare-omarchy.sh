@@ -134,12 +134,12 @@ expect_fail "rejects tag prefix mismatch" "must start with 'linux-v'" \
 expect_fail "rejects PKGBUILD version mismatch" "version mismatch" \
   --tag "linux-v9.9.9" --source-sha256 "$src_sha" --out "$tmp/bad4" --no-check
 
-sed 's|packaging-common/linux/install.sh|$startdir/install.sh|' "$real_pb" > "$tmp/startdir.PKGBUILD"
+sed 's|packaging\(-common\)\?/linux/install.sh|$startdir/install.sh|' "$real_pb" > "$tmp/startdir.PKGBUILD"
 expect_fail "rejects forbidden \$startdir reference" "forbidden \$startdir" \
   --pkgbuild "$tmp/startdir.PKGBUILD" --tag "linux-v$ver" \
   --source-sha256 "$src_sha" --out "$tmp/bad5" --no-check
 
-sed 's|packaging-common/linux/install.sh|${startdir:-/tmp}/install.sh|' "$real_pb" > "$tmp/startdir-default.PKGBUILD"
+sed 's|packaging\(-common\)\?/linux/install.sh|${startdir:-/tmp}/install.sh|' "$real_pb" > "$tmp/startdir-default.PKGBUILD"
 expect_fail "rejects forbidden \${startdir:-...} expansion" "forbidden \$startdir" \
   --pkgbuild "$tmp/startdir-default.PKGBUILD" --tag "linux-v$ver" \
   --source-sha256 "$src_sha" --out "$tmp/bad6" --no-check
