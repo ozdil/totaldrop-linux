@@ -7,7 +7,7 @@
 # (aarch64, armv7h) or Arch RISC-V (riscv64) sysroots (#782, #726). When a
 # port lags x86_64 by a Qt patch version, target Qt 6 libexec tools are
 # wrapped under qemu-user.
-FROM archlinux:latest@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+FROM archlinux:latest@sha256:d4594bb2300cba11f41c2f27923eb56f63d9988909c402f9c95517d1e362c899
 ARG ARCH_TARGET=aarch64
 # Keyring & signature trust model:
 # - Arch RISC-V (riscv64) packages are signed with the archriscv key
